@@ -22,7 +22,7 @@ const promiseDay = (p) => {
 export function WorkQueueProvider({ children }) {
   const { user, isEditorOrHigher } = useAuth();
   // Prepared rows (name, case title, status, promise): no download of every client.
-  const { rows: clients } = useBook();
+  const { rows: clients, failedPayments } = useBook();
   const [server, setServer] = useState({ loading: true });
   const [cohort, setCohort] = useState(null);
   const canWork = !!user && isEditorOrHigher();
@@ -94,13 +94,15 @@ export function WorkQueueProvider({ children }) {
       promisesToday: promises.dueToday,
       promisesOverdue: promises.overdue,
       promisesTodayList: promises.todayList,
+      // Failed payments page: clients whose payment failed this month and haven't paid since.
+      failedOpen: failedPayments ? failedPayments.open : null,
     };
     // Badge = new work only; "existing clients to tag" is a backlog shown inside Case Setup.
     counts.caseSetupTotal = [counts.newCases, counts.waitingPlan].reduce((s, n) => s + (n || 0), 0);
     // Data quality: monthly amounts waiting for billing to confirm (prepared rows).
     counts.dataQuality = clients.filter((r) => r.steadyPay).length;
     return { counts, loading: server.loading, refresh };
-  }, [server, cohort, promises, refresh, clients]);
+  }, [server, cohort, promises, refresh, clients, failedPayments]);
 
   return <WorkQueueContext.Provider value={value}>{children}</WorkQueueContext.Provider>;
 }

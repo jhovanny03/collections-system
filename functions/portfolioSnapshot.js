@@ -169,6 +169,33 @@ async function mycaseMonth(db, docs, now, cases = new Map()) {
   return out;
 }
 
+/** Failed MyCase charges for this month and the 2 before (functions/failedPayments.js). */
+async function failedPaymentsFor(db, docs, rows, listMonths, cases, now) {
+  const { failedPaymentsReport } = require("./failedPayments");
+  const { caseIdOf } = require("./shared/billing/mycaseOverlay");
+  const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const months = [2, 1, 0].map((n) => ym(new Date(now.getFullYear(), now.getMonth() - n, 1)));
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  const byCase = new Map();
+  for (const c of docs) {
+    const id = caseIdOf(c);
+    const row = rowById.get(c.id);
+    if (!id || !row || c.mycaseExcluded || String(row.status || "").toLowerCase() === "closed") continue;
+    if (!byCase.has(String(id))) byCase.set(String(id), { row, client: c, onListMonths: new Set(listMonths.get(c.id) || []) });
+  }
+  const snap = await db.collection("mycasePayments").where("date", ">=", `${months[0]}-01`)
+    .select("caseId", "date", "amount", "status", "type", "feed.notes", "feed.client_name", "feed.transaction_type").get();
+  const payments = snap.docs.map((d) => {
+    const p = d.data();
+    const feed = p.feed || {};
+    return { caseId: p.caseId, date: String(p.date || "").slice(0, 10), amount: Number(p.amount), status: p.status, type: p.type || feed.transaction_type, notes: feed.notes || "", clientName: feed.client_name || "" };
+  });
+  const todayIso = `${ym(now)}-${String(now.getDate()).padStart(2, "0")}`;
+  const report = failedPaymentsReport(payments, { byCase, months, todayIso, cases });
+  const cur = report[months[2]];
+  return { months: report, summary: { ym: months[2], open: cur.k.open, clients: cur.k.clients, recovered: cur.k.recovered } };
+}
+
 async function writeBatches(db, name, batches, generatedAt) {
   for (let i = 0; i < batches.length; i++) await db.collection(name).doc(String(i)).set({ i, generatedAt, rows: batches[i] });
   const old = await db.collection(name).get();
@@ -223,6 +250,14 @@ async function refreshPortfolio(db, { now = new Date(), by = "system" } = {}) {
   await writeBatches(db, "portfolioRows", batches, generatedAt);
   await writeBatches(db, "portfolioHealth", health, generatedAt);
   await db.doc("portfolio/insights").set({ generatedAt, ...data.insights });
+  // Failed payments page: the last 3 months of charges MyCase couldn't make.
+  let failed = null;
+  try {
+    failed = await failedPaymentsFor(db, docs, data.rows, listMonths, cases, now);
+    await db.doc("portfolio/failedPayments").set({ generatedAt, months: failed.months });
+  } catch (e) {
+    console.warn("Failed payments skipped:", e.message);
+  }
   let month = null;
   try {
     month = await mycaseMonth(db, docs, now, cases);
@@ -233,6 +268,7 @@ async function refreshPortfolio(db, { now = new Date(), by = "system" } = {}) {
     generatedAt, by, batches: batches.length, healthBatches: health.length, clients: docs.length,
     summary: data.summary, months: data.months, byMonth: data.byMonth, daily: data.daily, recent: data.recent, mycaseMonth: month,
     promiseMonths: data.promiseMonths,
+    failedPayments: failed ? failed.summary : null,
   });
   return { clients: docs.length, batches: batches.length, ms: Date.now() - t0 };
 }

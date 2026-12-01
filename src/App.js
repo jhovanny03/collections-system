@@ -22,6 +22,7 @@ import ClientList from "./ClientList";
 import CreateClient from "./CreateClient";
 import ClientDashboard from "./ClientDashboard/ClientDashboard";
 import PromisedPayments from "./pages/PromisedPayments";
+import FailedPayments from "./pages/FailedPayments";
 import InitialPayments from "./pages/InitialPayments";
 import DataQuality from "./pages/DataQuality";
 import FollowUps from "./ClientFollowUps/FollowUps.jsx";
@@ -210,6 +211,14 @@ function ThemeAndRoutes() {
                           element={
                             <EditorRoute>
                               <PromisedPayments />
+                            </EditorRoute>
+                          }
+                        />
+                        <Route
+                          path="/failed-payments"
+                          element={
+                            <EditorRoute>
+                              <FailedPayments />
                             </EditorRoute>
                           }
                         />

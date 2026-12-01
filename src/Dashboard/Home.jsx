@@ -9,6 +9,7 @@ import { Link as RouterLink } from "react-router-dom";
 import { doc, onSnapshot } from "firebase/firestore";
 import PhoneInTalkRounded from "@mui/icons-material/PhoneInTalkRounded";
 import EventAvailableRounded from "@mui/icons-material/EventAvailableRounded";
+import CreditCardOffRounded from "@mui/icons-material/CreditCardOffRounded";
 import PlaylistAddCheckRounded from "@mui/icons-material/PlaylistAddCheckRounded";
 import RuleRounded from "@mui/icons-material/RuleRounded";
 import LinkOffRounded from "@mui/icons-material/LinkOffRounded";
@@ -131,6 +132,7 @@ export default function Home() {
   const work = [
     { n: counts.promisesToday, label: "Promises due today", to: "/promised-payments", icon: <EventAvailableRounded />, tone: "warn" },
     { n: counts.followUpsOpen, label: "Follow-ups this month", to: "/follow-ups", icon: <PhoneInTalkRounded />, tone: "bad" },
+    { n: counts.failedOpen, label: "Failed payments not paid since", to: "/failed-payments", icon: <CreditCardOffRounded />, tone: "bad" },
     { n: counts.followUpsUnlogged, label: "Paid in MyCase, not logged", to: "/follow-ups", icon: <EditNoteRounded />, tone: "default" },
     { n: counts.initialOpen, label: "Initial payments not completed", to: "/initial-payments", icon: <AccountBalanceWalletRounded />, tone: "warn" },
     { n: counts.waitingPlan, label: "Waiting for a plan", to: "/case-setup", icon: <HourglassTopRounded />, tone: "warn" },
