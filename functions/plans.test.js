@@ -106,3 +106,15 @@ test("a service with its own plan drops the hand-entered adjustment for it from 
   assert.deepEqual(rd.invoiceAdjustments, []);
   assert.equal(client.invoiceAdjustments.length, 2);
 });
+
+test("the monthly amount shown follows the billing math, $500 after a hand-entered schedule ends", () => {
+  const { billingSchedule, billingMonthlyOn, describeSchedule } = require("./shared/billing/plans");
+  const c = { installmentSchedule: [{ amount: 350, start: "2026-06-15", end: "2026-07-15" }] };
+  assert.equal(describeSchedule(billingSchedule(c)), describeSchedule([{ amount: 350, start: "2026-06-15", end: "2026-07-15" }, { amount: 500, start: "2026-08-01", end: null }]));
+  assert.equal(billingMonthlyOn(c, new Date(2026, 6, 20)), 350);
+  assert.equal(billingMonthlyOn(c, new Date(2026, 10, 30)), 500);
+  // a schedule that starts later: the standard amount until then
+  assert.equal(billingMonthlyOn({ installmentSchedule: [{ amount: 100, start: "2027-09-15", end: "2027-10-15" }] }, new Date(2026, 10, 30)), 500);
+  // one long entry reads as "from then on"
+  assert.equal(billingSchedule({ installmentSchedule: [{ amount: 500, start: "2024-11-15", end: "2044-11-15" }] }).length, 1);
+});

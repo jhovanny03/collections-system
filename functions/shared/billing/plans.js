@@ -275,6 +275,71 @@ const monthLabel = (ymd) => {
 };
 const dollars = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
+/**
+ * The monthly amounts the billing math really uses for a client's main plan
+ * (src/billing/ledger.js amountFor): its installment schedule, and outside it the
+ * client's installment amount or the $500 standard. A hand-entered schedule that ends
+ * (e.g. "$350 for June and July") is followed by that fallback, which the plan record
+ * does not say. Returns schedule-shaped entries, open-ended last.
+ */
+ function billingSchedule(client) {
+  const fallback = Number(_optionalChain([client, 'optionalAccess', _12 => _12.installmentAmount]) || 0) || 500;
+  const list = (_optionalChain([client, 'optionalAccess', _13 => _13.installmentSchedule]) || [])
+    .filter((e) => e && e.start)
+    .map((e) => ({ amount: Number(e.amount || 0), start: String(e.start).slice(0, 10), end: e.end ? String(e.end).slice(0, 10) : null, note: e.note || "" }))
+    .sort((a, b) => a.start.localeCompare(b.start));
+  if (!list.length) return [];
+  const out = [];
+  const nextMonth = (ymd) => {
+    const [y, m] = ymd.split("-").map(Number);
+    return `${m === 12 ? y + 1 : y}-${pad2(m === 12 ? 1 : m + 1)}-01`;
+  };
+  // Last day of the month before `ymd`'s month.
+  const endOfPrevMonth = (ymd) => {
+    const i = monthIndex(ymOf(ymd)) - 1;
+    return lastDayOf(ymFromIndex(i));
+  };
+  list.forEach((e, i) => {
+    out.push(e);
+    const next = list[i + 1];
+    // A gap after this entry (or nothing after it) falls back to the standard amount.
+    // (An entry running 10+ years is "from then on": no fallback after it.)
+    const openEnded = !e.end || Number(e.end.slice(0, 4)) - Number(e.start.slice(0, 4)) >= 10;
+    const after = openEnded ? null : nextMonth(e.end);
+    if (after && (!next || ymOf(after) < ymOf(next.start))) {
+      out.push({ amount: fallback, start: after, end: next ? endOfPrevMonth(next.start) : null, note: "Standard monthly amount" });
+    }
+  });
+  // Months before the first entry (from the first installment) also use the fallback.
+  const firstDue = String(_optionalChain([client, 'optionalAccess', _14 => _14.firstInstallmentDate]) || _optionalChain([client, 'optionalAccess', _15 => _15.expectedAnchor]) || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(firstDue) && ymOf(firstDue) < ymOf(list[0].start)) {
+    out.unshift({ amount: fallback, start: `${ymOf(firstDue)}-01`, end: endOfPrevMonth(list[0].start), note: "Standard monthly amount" });
+  }
+  // Neighbors with the same amount read as one stretch; the last one runs on.
+  const merged = [];
+  for (const e of out) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.amount === e.amount) prev.end = e.end;
+    else merged.push({ ...e });
+  }
+  return merged.map((e, i) => (i === merged.length - 1 ? { ...e, end: null } : e));
+} exports.billingSchedule = billingSchedule;
+
+/**
+ * The installment amount for `on`'s month, by the same rule as the billing math
+ * (src/billing/ledger.js amountFor): the first schedule entry covering that month's due
+ * date (the 15th), else the client's installment amount, else $500.
+ */
+ function billingMonthlyOn(client, on = new Date()) {
+  const due = `${on.getFullYear()}-${pad2(on.getMonth() + 1)}-15`;
+  for (const e of _optionalChain([client, 'optionalAccess', _16 => _16.installmentSchedule]) || []) {
+    const a = String((e && e.start) || "").slice(0, 10);
+    const b = String((e && e.end) || "").slice(0, 10);
+    if (a && b && due >= a && due <= b) return Number(e.amount || 0);
+  }
+  return Number(_optionalChain([client, 'optionalAccess', _17 => _17.installmentAmount]) || 0) || 500;
+} exports.billingMonthlyOn = billingMonthlyOn;
+
 /** "$350 Feb 2026 · $500 Mar 2026–Apr 2026 · $1,000 May 2026–Oct 2026 · $500 from Nov 2026" */
  function describeSchedule(schedule) {
   const list = (schedule || []).slice().sort((a, b) => String(a.start).localeCompare(String(b.start)));

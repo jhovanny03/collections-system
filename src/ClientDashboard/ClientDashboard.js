@@ -10,7 +10,7 @@ import db from "../firebase";
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore";
 import { useAuth } from "../auth/useAuth";
 import { clientRows, money } from "../billing/portfolio";
-import { describeSchedule, sortedPlans, planSchedule } from "../billing/plans";
+import { describeSchedule, sortedPlans, planSchedule, billingSchedule, billingMonthlyOn } from "../billing/plans";
 import { StatCard, Tiles } from "../ui/kit";
 import { callLink, displayPhone, ago } from "../billing/contact";
 import PhoneRounded from "@mui/icons-material/PhoneRounded";
@@ -97,7 +97,11 @@ function ClientDashboard() {
 
   const name = `${client.firstName || ""} ${client.lastName || ""}`.trim() || "Client";
   const plans = sortedPlans(client);
-  const monthly = plans.length ? describeSchedule(planSchedule(plans[0])) : client.installmentSchedule?.length ? `${money(client.installmentSchedule[0].amount)} / month` : "—";
+  // What the billing math uses: the installment schedule (and the $500 standard after a
+  // hand-entered schedule ends). The MyCase plan record alone can say an older amount.
+  const billingPlan = billingSchedule(client);
+  const monthly = billingPlan.length ? describeSchedule(billingPlan) : plans.length ? describeSchedule(planSchedule(plans[0])) : "—";
+  const monthlyNow = billingPlan.length ? billingMonthlyOn(client) : plans.length ? Number(plans[0].monthlyAmount || 0) : null;
   const status = (client.status || "active").toLowerCase();
 
   return (
@@ -172,8 +176,8 @@ function ClientDashboard() {
           <StatCard label="Balance left" value={money(row?.balance)} sub={row?.paidInFull ? "Paid in full" : "On the plan"} />
           <StatCard
             label="Monthly"
-            value={plans.length > 1 ? `${plans.length} plans` : (monthly.split(" · ")[0] || "—").split(" ")[0]}
-            sub={plans.length > 1 ? "See Overview" : (monthly.split(" · ")[0] || "").split(" ").slice(1).join(" ") || "Due on the 15th"}
+            value={plans.length > 1 ? `${plans.length} plans` : monthlyNow ? money(monthlyNow) : "—"}
+            sub={plans.length > 1 ? "See Overview" : "this month · due on the 15th"}
             help={monthly}
           />
           <StatCard label="Last payment" value={row?.lastPayment ? money(row.lastPayment.amount) : "—"} sub={row?.lastPayment?.date || "No installments yet"} />
