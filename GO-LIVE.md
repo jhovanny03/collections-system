@@ -67,13 +67,40 @@ MYCASE_FEED_URL=https://<service from step 3>
   right. This check makes sure.
 - No composite indexes are needed: neither database has any today.
 
-### 6. ☐ Final catch-up script (to build)
-- The rebuild started from a copy of the live data taken **11/12/2026**.
-- Anything the team typed into the live app since then isn't in `mycase-rebuild` yet: notes,
-  call logs, promises, follow-up statuses, typed payments, new hand-entered clients, user
-  roles.
-- A script must copy those over on go-live day.
-- **Not built yet.** Build it and dry-run it before go-live day.
+### 6. ✅ Final catch-up script: `collections-rebuild/catchup.js` (built 12/01/2026)
+- The rebuild started from a copy of the live data taken **11/12/2026**. The script brings over
+  everything the team typed into the live app since then.
+- It compares three versions of every record: the 11/12 copy, live now and the rebuild now.
+  - What the team changed in live is copied.
+  - What the rebuild changed on its own (MyCase payments, plans, tags, closures) is kept.
+  - Where both changed the same thing, it doesn't guess: the record goes in the report as a
+    "conflict".
+- Notes and call logs are appended. New clients are added.
+- Typed payments are copied only for hand-entered clients. MyCase clients already have them
+  from MyCase.
+- On a follow-up list, the team's status and notes win over the automatic RingCentral ones.
+- It writes a backup of every record it changes, and only to `mycase-rebuild`.
+- **Apply it only once, on go-live day,** while the team isn't typing. Dry runs can be repeated
+  any time.
+- **Dry run 12/01** (`node catchup.js --dry-run`, report in `catchup-report.csv`):
+
+  | What | Count |
+  |---|---|
+  | Records to write | 968 |
+  | New clients | 5 |
+  | Clients with new notes / call logs | 233 |
+  | Hand-entered clients with new typed payments | 170 |
+  | November follow-up items updated with the team's notes | 202 |
+  | Conflicts | 5 |
+
+  The 5 conflicts are billing schedules typed in live for MyCase-plan clients: Santa Liranzo de
+  Marte, Sanoat Tilanova, Usama Rehan, Blessing Abandoh and Wilder Morales. Billing re-enters
+  them as plan adjustments after go-live.
+- **Check** (`node catchup-check.js`): of 704 payments typed since 11/12 on MyCase clients,
+  665 are in MyCase. The other 39 are listed in `catchup-typed-not-in-mycase.txt`; 13 are from
+  12/01, probably not synced yet. Billing reviews whatever is still missing on go-live day.
+- 11 clients the team worked on are on the live November follow-up list but not on the
+  rebuild's (listed as "skipped" in the report).
 
 ### 7. ☐ Sign-off on the preview link
 Build the app for `mycase-rebuild` and put it on a temporary preview link on the same site.
@@ -97,8 +124,9 @@ read-only for about 30 minutes.
 | # | Step | Command / action |
 |---|---|---|
 | 1 | ☐ Tell the team: don't type anything in Collections until told | Message |
-| 2 | ☐ Run the final catch-up (step 6) | its script |
-| 3 | ☐ Run one last local sync so every payment is in | `cd collections-rebuild` then `$env:KEY_VAULT_NAME="unused-local-sync"; ..\MyCase-Integration\node_modules\.bin\tsx local-sync.ts` |
+| 2 | ☐ Final catch-up: dry run, read `catchup-report.csv`, then apply | `cd collections-rebuild` then `node catchup.js --dry-run`, then `node catchup.js` |
+| 3 | ☐ Run one last local sync so every payment is in (it also refreshes the figures) | `$env:KEY_VAULT_NAME="unused-local-sync"; ..\MyCase-Integration\node_modules\.bin\tsx local-sync.ts` |
+| 3b | ☐ Check typed payments against MyCase; give billing whatever is still missing | `node catchup-check.js` |
 | 4 | ☐ Build the shared math | `node scripts/build-shared.js` |
 | 5 | ☐ Deploy the functions (now pointed at `mycase-rebuild`) | `firebase deploy --only functions` |
 | 6 | ☐ Build the app for `mycase-rebuild` | `$env:REACT_APP_FIRESTORE_DATABASE="mycase-rebuild"; npm run build` |
