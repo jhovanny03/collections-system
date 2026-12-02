@@ -1,789 +1,301 @@
-// ClientList.js
-import React, { useEffect, useState, useMemo } from "react";
-import db from "./firebase";
-import { collection, getDocs, doc, deleteDoc } from "firebase/firestore";
-import EditClient from "./EditClient.jsx";
-import ReportingSummary from "./ReportingSummary";
-
-// MUI
+// src/ClientList.js
+// Clients as a work queue: pick a list on the left and go down it; the selected client's
+// money, last 12 months, history and a quick call log open on the right
+// (src/Clients/ClientPanel.jsx). Numbers come from the prepared rows (src/billing/book.js).
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Box,
-  Card,
-  CardContent,
-  CardHeader,
-  Chip,
-  Divider,
-  IconButton,
-  InputAdornment,
-  Link as MuiLink,
-  MenuItem,
-  Paper,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TablePagination,
-  TableRow,
-  TableSortLabel,
-  TextField,
-  Tooltip,
-  Typography,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  Snackbar,
-  Alert,
-  CssBaseline,
+  Alert, Box, Button, Card, Chip, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, LinearProgress,
+  MenuItem, Snackbar, Stack, Tab, Tabs, TextField, Typography,
 } from "@mui/material";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { deepmerge } from "@mui/utils";
+import { alpha, useTheme } from "@mui/material/styles";
+import SearchRounded from "@mui/icons-material/SearchRounded";
+import DownloadRounded from "@mui/icons-material/DownloadRounded";
+import TuneRounded from "@mui/icons-material/TuneRounded";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { doc, deleteDoc, getDoc } from "firebase/firestore";
+import db from "./firebase";
+import EditClient from "./EditClient.jsx";
+import { useAuth } from "./auth/useAuth";
+import { useBook } from "./data/BookProvider";
+import { money } from "./billing/portfolio";
+import { PageHeader } from "./ui/kit";
+import { callLink } from "./billing/contact";
+import ClientPanel, { initials } from "./Clients/ClientPanel";
 
-// Icons
-import SearchIcon from "@mui/icons-material/Search";
-import EditIcon from "@mui/icons-material/Edit";
-import DeleteIcon from "@mui/icons-material/Delete";
-import VisibilityIcon from "@mui/icons-material/Visibility";
-import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+const VIEWS = [
+  // Same rule as Home and Reports: active plans only (paused clients have their own view).
+  { key: "pastdue", label: "Past due", test: (r) => r.amountDue > 0 && r.status === "active" && r.inPlan },
+  { key: "ended", label: "Plan ended", test: (r) => r.planEnded && r.status === "active" && r.inPlan },
+  { key: "nocontact", label: "No contact 30d+", test: (r) => r.needsContact },
+  { key: "waiting", label: "Waiting for a plan", test: (r) => r.awaitingPlan && r.status !== "closed" },
+  { key: "current", label: "Current", test: (r) => r.inPlan && r.amountDue <= 0 && r.balance > 0 && r.status === "active" },
+  { key: "all", label: "All", test: () => true },
+  { key: "paused", label: "Paused", test: (r) => r.status === "paused" },
+  { key: "hold", label: "On hold", test: (r) => r.onHold },
+  { key: "paid", label: "Paid in full", test: (r) => r.paidInFull },
+  { key: "closed", label: "Closed", test: (r) => r.status === "closed" },
+];
+const contactTime = (r) => (r.lastContact?.at ? new Date(r.lastContact.at).getTime() : 0);
+const SORTS = {
+  owed: { label: "Owed now", fn: (a, b) => b.amountDue - a.amountDue || a.name.localeCompare(b.name) },
+  behind: { label: "Months behind", fn: (a, b) => b.missedMonths - a.missedMonths || b.amountDue - a.amountDue },
+  contact: { label: "Longest since contact", fn: (a, b) => contactTime(a) - contactTime(b) },
+  balance: { label: "Balance left", fn: (a, b) => b.balance - a.balance },
+  lastPayment: { label: "Oldest last payment", fn: (a, b) => String(a.lastPayment?.date || "").localeCompare(String(b.lastPayment?.date || "")) },
+  name: { label: "Name", fn: (a, b) => a.name.localeCompare(b.name) },
+};
+const PAGE = 100;
 
-/* ========= compact case tag helper ========= */
-function buildCompactCaseTag(client) {
-  const raw = (client.caseTitle || "").trim();
-  if (!raw) return null;
-  const prefixMatch = raw.match(/^[A-Z]\s*\(\d{2}-\d{2}\)/i);
-  const detailMatch = raw.match(/\(([^)]+)\)/);
-  const parts = raw.split(/\s+/);
-  const city = parts.length ? parts[parts.length - 1] : "";
-  const cityAbbrev = city ? city.substring(0, 3).toUpperCase() : "";
-  const detail = (detailMatch ? detailMatch[1] : "")
-    .replace(/\s*\+\s*/g, "+")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-  const prefix = prefixMatch ? prefixMatch[0].replace(/\s+/g, "") : "";
-  const fullName = `${client.firstName || ""} ${client.lastName || ""}`.trim();
-  const cleanedDetail = fullName
-    ? detail.replace(new RegExp(fullName, "i"), "").trim()
-    : detail;
-  const segs = [prefix, cleanedDetail, cityAbbrev].filter(Boolean);
-  const tag = segs.join(" • ");
-  return tag || null;
+function statusChip(r) {
+  if (r.status === "closed") return <Chip size="small" label="Closed" />;
+  if (r.status === "paused") return <Chip size="small" label="Paused" color="warning" variant="outlined" />;
+  if (r.awaitingPlan) return <Chip size="small" label="Waiting for plan" color="info" variant="outlined" />;
+  if (r.paidInFull) return <Chip size="small" label="Paid in full" color="success" variant="outlined" />;
+  if (r.amountDue > 0) return <Chip size="small" label={r.planEnded ? "Plan ended" : `${r.missedMonths} mo behind`} color={r.missedMonths >= 3 || r.planEnded ? "error" : "secondary"} />;
+  if (r.inPlan) return <Chip size="small" label="Current" color="success" />;
+  return <Chip size="small" label="No plan" variant="outlined" />;
 }
+function statusDot(r) {
+  if (r.status === "closed") return ["Closed", "text.disabled"];
+  if (r.status === "paused") return ["Paused", "warning.main"];
+  if (r.awaitingPlan) return ["Waiting for plan", "info.main"];
+  if (r.paidInFull) return ["Paid in full", "success.main"];
+  if (r.amountDue > 0) return [r.planEnded ? "Plan ended" : `${r.missedMonths} mo behind`, r.missedMonths >= 3 || r.planEnded ? "error.main" : "secondary.main"];
+  if (r.inPlan) return ["Current", "success.main"];
+  return ["No plan", "text.disabled"];
+}
+const daysSince = (d) => (d ? Math.max(0, Math.floor((Date.now() - new Date(d).getTime()) / 864e5)) : null);
 
-const clientListTheme = (outerTheme) =>
-  createTheme(
-    deepmerge(outerTheme, {
-      palette: {
-        primary: { main: "#0b3a75" },
-        success: { main: "#28a745" },
-        error: { main: "#dc3545" },
-        info: { main: "#007bff" },
-      },
-      components: {
-        MuiCard: {
-          styleOverrides: {
-            root: ({ theme }) => ({
-              borderRadius: 16,
-              boxShadow: "0 8px 30px rgba(0,0,0,0.06)",
-              border:
-                theme.palette.mode === "light"
-                  ? "1px solid rgba(2,55,112,0.08)"
-                  : "1px solid rgba(255,255,255,0.12)",
-            }),
-          },
-        },
-        MuiTableRow: {
-          styleOverrides: {
-            root: ({ theme }) => ({
-              "&:nth-of-type(odd)": {
-                backgroundColor:
-                  theme.palette.mode === "light"
-                    ? "rgba(2,55,112,0.02)"
-                    : "rgba(255,255,255,0.03)",
-              },
-            }),
-          },
-        },
-        MuiLink: {
-          styleOverrides: {
-            root: ({ theme }) => ({
-              color:
-                theme.palette.mode === "dark"
-                  ? theme.palette.primary.light
-                  : theme.palette.primary.main,
-              fontWeight: 600,
-              textShadow:
-                theme.palette.mode === "dark"
-                  ? "0 0 0.6px rgba(255,255,255,0.6)"
-                  : "none",
-              "&:hover": {
-                textDecorationColor:
-                  theme.palette.mode === "dark"
-                    ? theme.palette.primary.light
-                    : theme.palette.primary.main,
-              },
-            }),
-          },
-        },
-      },
-      typography: {
-        fontFamily:
-          "'Inter', system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif",
-      },
-    })
-  );
+export default function ClientList() {
+  const theme = useTheme();
+  const { isEditorOrHigher, canManageUsers } = useAuth();
+  const editor = isEditorOrHigher();
+  const admin = canManageUsers();
+  // Prepared rows (src/data/BookProvider.jsx); the full record is read for the selected client.
+  const { rows, ready } = useBook();
+  const loading = !ready;
+  const [params, setParams] = useSearchParams();
 
-function ClientList() {
-  const [clients, setClients] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [editingClient, setEditingClient] = useState(null);
-  const [refresh, setRefresh] = useState(false);
-
-  // UI state
+  const [view, setView] = useState(params.get("view") || "pastdue");
   const [search, setSearch] = useState("");
-  const [caseStatusFilter, setCaseStatusFilter] = useState("Any");
-  const [overdueFilter, setOverdueFilter] = useState("Any"); // Any | Current | Past Due
-  const [caseTypeFilter, setCaseTypeFilter] = useState("Any");
+  const [caseType, setCaseType] = useState("Any");
+  const [source, setSource] = useState("Any");
+  const [sort, setSort] = useState("owed");
+  const [showFilters, setShowFilters] = useState(false);
+  const [shown, setShown] = useState(PAGE);
+  const [selectedId, setSelectedId] = useState(params.get("id") || null);
+  const [loggedNow, setLoggedNow] = useState({});
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [toast, setToast] = useState(null);
+  const listRef = useRef(null);
 
-  // Months Past Due filter
-  const [monthsPastDueFilter, setMonthsPastDueFilter] = useState("Any");
-  const monthsPastDueOptions = ["Any", "1", "2", "3", "4+"];
+  const caseTypes = useMemo(() => ["Any", ...[...new Set(rows.map((r) => r.caseType).filter((t) => t && t !== "—"))].sort()], [rows]);
+  const counts = useMemo(() => Object.fromEntries(VIEWS.map((v) => [v.key, rows.filter(v.test).length])), [rows]);
 
-  // Sorting
-  const [orderBy, setOrderBy] = useState(null);
-  const [order, setOrder] = useState("asc");
-
-  // Pagination
-  const [page, setPage] = useState(0);
-  const [rowsPerPage, setRowsPerPage] = useState(10);
-
-  // Delete dialog
-  const [deleteId, setDeleteId] = useState(null);
-  const [toast, setToast] = useState({ open: false, type: "success", msg: "" });
-
-  useEffect(() => {
-    fetchClients();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh]);
-
-  const fetchClients = async () => {
-    setLoading(true);
-    const querySnapshot = await getDocs(collection(db, "clients"));
-    const clientList = querySnapshot.docs.map((d) => ({
-      id: d.id,
-      ...d.data(),
-    }));
-    setClients(clientList);
-    setLoading(false);
-  };
-
-  const handleDelete = async () => {
-    if (!deleteId) return;
-    try {
-      await deleteDoc(doc(db, "clients", deleteId));
-      setClients((prev) => prev.filter((c) => c.id !== deleteId));
-      setToast({ open: true, type: "success", msg: "Client deleted." });
-    } catch (e) {
-      console.error(e);
-      setToast({ open: true, type: "error", msg: "Failed to delete client." });
-    } finally {
-      setDeleteId(null);
-    }
-  };
-
-  const handleEdit = (client) => setEditingClient(client);
-
-  /* ==================== BILLING MATH (aligned with BillingOverview) ==================== */
-  const toDate = (raw) => (raw?.seconds ? new Date(raw.seconds * 1000) : new Date(raw));
-  const pad2 = (n) => (n < 10 ? `0${n}` : `${n}`);
-  const ymKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-  const labelFor = (d) =>
-    `${d.toLocaleString("default", { month: "long" })} ${d.getFullYear()}`;
-
-  // Variable installment by month (falls back to 500)
-  const getInstallmentAmountForDate = (schedule, date) => {
-    if (!Array.isArray(schedule) || schedule.length === 0) return 500;
-    for (let i = 0; i < schedule.length; i++) {
-      const s = schedule[i];
-      const sStart = new Date(s.start);
-      const sEnd = new Date(s.end);
-      if (date >= sStart && date <= sEnd) return Number(s.amount || 500);
-    }
-    return 500;
-  };
-
-  // Derive per-client list fields (past-due only)
-  // NOTE:
-  //  - Past due is computed from the ORIGINAL firstInstallmentDate (15th rule)
-  //  - We RESPECT skipMonths
-  //  - We IGNORE pause when counting historical arrears (so the list never "hides" overdue)
-  //  - Payments count only if AFTER initialPaymentDate
-  //  - Closed cases always show 0 due
-  const deriveClient = (client) => {
-    const status = client?.status || "active";
-    const isClosed = status === "closed";
-
-    const rawStart = client.firstInstallmentDate;
-    if (!rawStart) {
-      return {
-        ...client,
-        computedAmountDue: 0,
-        computedPastDueLabel: "Current",
-        computedMissedMonths: 0,
-        isCurrent: true,
-      };
-    }
-    const planStart = toDate(rawStart);
-    if (!planStart || isNaN(planStart)) {
-      return {
-        ...client,
-        computedAmountDue: 0,
-        computedPastDueLabel: "Current",
-        computedMissedMonths: 0,
-        isCurrent: true,
-      };
-    }
-
-    // First billable month = the 15th of the start month
-    const firstDueDate = new Date(planStart.getFullYear(), planStart.getMonth(), 15);
-
-    const allPayments = client?.payments || [];
-    const initialPaymentDate = client?.initialPaymentDate
-      ? new Date(client.initialPaymentDate)
-      : null;
-
-    // Payments AFTER initialPaymentDate (FIFO)
-    const paymentsAfterInitial = initialPaymentDate
-      ? allPayments.filter((p) => new Date(p.date) > initialPaymentDate)
-      : allPayments.slice();
-
-    const paymentPool = paymentsAfterInitial.map((p) => ({
-      amount: Number(p.amount || 0),
-      date: p.date,
-    }));
-
-    // Skipped months set
-    const skipSet = new Set((client.skipMonths || []).map(String));
-    const monthIsSkipped = (d) => skipSet.has(ymKey(d));
-
-    // Installment schedule (sorted)
-    const schedule = (client.installmentSchedule || [])
-      .slice()
-      .sort((a, b) => new Date(a.start) - new Date(b.start));
-
-    // Build list from firstDueDate through TODAY (do not cut at pause)
-    const today = new Date();
-    const monthsUpToCutoff = [];
-    if (!isClosed) {
-      const cutoff = today;
-      const cursor = new Date(firstDueDate);
-      while (cursor <= cutoff) {
-        if (!monthIsSkipped(cursor)) {
-          monthsUpToCutoff.push(new Date(cursor));
-        }
-        cursor.setMonth(cursor.getMonth() + 1);
-      }
-    }
-
-    // Allocate FIFO across months
-    const dueMonths = []; // { label, amount }
-    for (const monthDate of monthsUpToCutoff) {
-      const amountDue = getInstallmentAmountForDate(schedule, monthDate);
-      let monthPaid = 0;
-
-      for (const p of paymentPool) {
-        if (p.amount <= 0) continue;
-        if (monthPaid >= amountDue) break;
-        const used = Math.min(amountDue - monthPaid, p.amount);
-        monthPaid += used;
-        p.amount -= used;
-      }
-
-      if (monthPaid < amountDue) {
-        dueMonths.push({ label: labelFor(monthDate), amount: amountDue });
-      }
-    }
-
-    // Summaries for the table
-    const computedAmountDue = isClosed
-      ? 0
-      : dueMonths.reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
-
-    const computedMissedMonths = isClosed ? 0 : dueMonths.length;
-
-    let computedPastDueLabel = "Current";
-    if (!isClosed && computedMissedMonths > 0) {
-      computedPastDueLabel =
-        computedMissedMonths === 1
-          ? dueMonths[0].label
-          : `${dueMonths[0].label} – ${dueMonths[computedMissedMonths - 1].label}`;
-    }
-
-    return {
-      ...client,
-      computedAmountDue,
-      computedMissedMonths,
-      computedPastDueLabel,
-      isCurrent: computedMissedMonths === 0,
-    };
-  };
-
-  // ⚠️ IMPORTANT: we must compute these fields; the table reads them
-  const derived = useMemo(() => clients.map(deriveClient), [clients]);
-
-  // --- Filtering + Search ---
-  const filtered = useMemo(() => {
-    let arr = [...derived];
-
+  const list = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (q) {
-      arr = arr.filter((c) => {
-        const nameHit =
-          c.firstName?.toLowerCase().includes(q) ||
-          c.lastName?.toLowerCase().includes(q);
-        const title = (c.caseTitle || "").toLowerCase();
-        const tag = (buildCompactCaseTag(c) || "").toLowerCase();
-        return nameHit || title.includes(q) || tag.includes(q);
-      });
-    }
+    const digits = q.replace(/\D/g, "");
+    const test = (VIEWS.find((v) => v.key === view) || VIEWS[0]).test;
+    const out = rows.filter(
+      (r) =>
+        // A search looks through every client, whatever list is open.
+        (q ? true : test(r)) &&
+        (caseType === "Any" || r.caseType === caseType) &&
+        (source === "Any" || r.source === source) &&
+        (!q || r.name.toLowerCase().includes(q) || r.caseTitle.toLowerCase().includes(q) || r.id.toLowerCase().includes(q) ||
+          (digits.length >= 4 && (r.phones || []).some((p) => String(p).replace(/\D/g, "").includes(digits))))
+    );
+    out.sort(SORTS[sort].fn);
+    return out;
+  }, [rows, view, search, caseType, source, sort]);
 
-    if (caseStatusFilter !== "Any") {
-      arr = arr.filter((c) => (c.caseStatus || "") === caseStatusFilter);
-    }
+  // Keep a selection inside the list; remember view + client in the address (Back works).
+  const selected = list.find((r) => r.id === selectedId) || null;
+  useEffect(() => {
+    if (!loading && list.length && !list.some((r) => r.id === selectedId)) setSelectedId(list[0].id);
+  }, [list, selectedId, loading]);
+  useEffect(() => {
+    const next = new URLSearchParams();
+    next.set("view", view);
+    if (selectedId) next.set("id", selectedId);
+    setParams(next, { replace: true });
+  }, [view, selectedId, setParams]);
 
-    if (overdueFilter !== "Any") {
-      if (overdueFilter === "Current") arr = arr.filter((c) => c.isCurrent);
-      if (overdueFilter === "Past Due") arr = arr.filter((c) => !c.isCurrent);
-    }
+  const index = selected ? list.indexOf(selected) : -1;
+  const move = (step) => {
+    if (!list.length) return;
+    const i = Math.max(0, Math.min(list.length - 1, (index < 0 ? 0 : index) + step));
+    if (i >= shown) setShown((s) => s + PAGE);
+    setSelectedId(list[i].id);
+  };
+  // ↑/↓ (or J/K) move through the list, C calls the selected client. Ignored while typing.
+  useEffect(() => {
+    const onKey = (e) => {
+      const t = e.target;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable || t.closest?.("[role=dialog],[role=listbox],[role=menu]"))) return;
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); move(1); }
+      else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); move(-1); }
+      else if ((e.key === "c" || e.key === "C") && selected?.phones?.[0]) window.location.href = callLink(selected.phones[0]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  useEffect(() => {
+    const el = listRef.current?.querySelector(`[data-id="${selectedId}"]`);
+    if (el) el.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
-    if (caseTypeFilter !== "Any") {
-      arr = arr.filter((c) => (c.caseType || "") === caseTypeFilter);
-    }
-
-    if (monthsPastDueFilter !== "Any") {
-      arr = arr.filter((c) => {
-        const missed = Number.isFinite(c.computedMissedMonths)
-          ? c.computedMissedMonths
-          : 0;
-        if (monthsPastDueFilter === "4+") return missed >= 4;
-        return missed === Number(monthsPastDueFilter);
-      });
-    }
-
-    return arr;
-  }, [derived, search, caseStatusFilter, overdueFilter, caseTypeFilter, monthsPastDueFilter]);
-
-  // --- Sorting ---
-  const handleRequestSort = (key) => {
-    const isAsc = orderBy === key && order === "asc";
-    setOrder(isAsc ? "desc" : "asc");
-    setOrderBy(key);
+  const pickView = (v) => {
+    setView(v);
+    setShown(PAGE);
+    setSelectedId(null);
+    setSort(v === "nocontact" ? "contact" : v === "all" || v === "paid" || v === "closed" || v === "waiting" ? "name" : "owed");
   };
 
-  const sorted = useMemo(() => {
-    if (!orderBy) return filtered;
-    const arr = [...filtered];
-    arr.sort((a, b) => {
-      let aVal;
-      let bVal;
-      if (orderBy === "computedAmountDue") {
-        aVal = parseFloat(a[orderBy]) || 0;
-        bVal = parseFloat(b[orderBy]) || 0;
-      } else {
-        aVal = (a[orderBy] ?? "").toString().toLowerCase();
-        bVal = (b[orderBy] ?? "").toString().toLowerCase();
-      }
-      if (aVal < bVal) return order === "asc" ? -1 : 1;
-      if (aVal > bVal) return order === "asc" ? 1 : -1;
-      return 0;
-    });
-    return arr;
-  }, [filtered, order, orderBy]);
+  const openEditor = async (id) => {
+    const s = await getDoc(doc(db, "clients", id));
+    if (s.exists()) setEditing({ id: s.id, ...s.data() });
+  };
+  const confirmDelete = async () => {
+    try {
+      await deleteDoc(doc(db, "clients", deleting.id));
+      setToast({ type: "success", msg: `${deleting.name} deleted.` });
+      setSelectedId(null);
+    } catch (e) {
+      setToast({ type: "error", msg: e.message || "Could not delete." });
+    } finally {
+      setDeleting(null);
+    }
+  };
 
-  // --- Pagination ---
-  const paginated = useMemo(() => {
-    const start = page * rowsPerPage;
-    return sorted.slice(start, start + rowsPerPage);
-  }, [sorted, page, rowsPerPage]);
+  const exportCsv = () => {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["Client", "Case title", "Case type", "MyCase stage", "Status", "Months behind", "Owed now", "Balance left", "Last payment", "Source", "MyCase link"];
+    const body = list.map((r) => [r.name, r.caseTitle, r.caseType, r.mycaseStage || "", r.status, r.missedMonths, r.amountDue.toFixed(2), r.balance.toFixed(2), r.lastPayment?.date || "", r.source, r.myCaseLink]);
+    const url = URL.createObjectURL(new Blob([[head, ...body].map((x) => x.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `clients-${view}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
-  const caseTypes = useMemo(() => {
-    const set = new Set();
-    clients.forEach((c) => c.caseType && set.add(c.caseType));
-    return ["Any", ...Array.from(set)];
-  }, [clients]);
-
-  const caseStatuses = ["Any", "ACTIVE", "FILED", "APPROVED"];
-  const overdueOptions = ["Any", "Current", "Past Due"];
-
-  if (loading) {
-    return (
-      <ThemeProvider theme={clientListTheme}>
-        <CssBaseline />
-        <Typography sx={{ p: 3 }}>Loading clients...</Typography>
-      </ThemeProvider>
-    );
-  }
+  const filtersOn = caseType !== "Any" || source !== "Any";
 
   return (
-    <ThemeProvider theme={clientListTheme}>
-      <CssBaseline />
-      <Box sx={{ p: { xs: 2, md: 3 }, maxWidth: 1200, mx: "auto" }}>
-        <ReportingSummary />
+    <Box>
+      <PageHeader
+        title="Clients"
+        subtitle="Pick a list and work it top to bottom: the client's money, last 12 months and history open on the right."
+        actions={
+          <>
+            <Button startIcon={<DownloadRounded />} onClick={exportCsv} disabled={!list.length}>CSV ({list.length.toLocaleString()})</Button>
+            {editor && <Button variant="contained" component={RouterLink} to="/create-client">New client</Button>}
+          </>
+        }
+      />
 
-        <Card sx={{ mt: 2 }}>
-          <CardHeader
-            title="Client List"
-            sx={{
-              "& .MuiCardHeader-title": { fontWeight: 700 },
-              pb: 0,
-            }}
-          />
-          <CardContent>
-            {/* Filters + Search */}
-            <Stack
-              direction={{ xs: "column", md: "row" }}
-              spacing={2}
-              alignItems={{ xs: "stretch", md: "center" }}
-              justifyContent="space-between"
-              sx={{ mb: 2 }}
-            >
-              <Stack direction="row" spacing={2} flexWrap="wrap">
-                <TextField
-                  select
-                  label="Case Status"
-                  value={caseStatusFilter}
-                  onChange={(e) => {
-                    setCaseStatusFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  size="small"
-                  sx={{ minWidth: 160 }}
-                >
-                  {caseStatuses.map((s) => (
-                    <MenuItem key={s} value={s}>
-                      {s}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="Overdue"
-                  value={overdueFilter}
-                  onChange={(e) => {
-                    setOverdueFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  size="small"
-                  sx={{ minWidth: 140 }}
-                >
-                  {overdueOptions.map((s) => (
-                    <MenuItem key={s} value={s}>
-                      {s}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                <TextField
-                  select
-                  label="Case Type"
-                  value={caseTypeFilter}
-                  onChange={(e) => {
-                    setCaseTypeFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  size="small"
-                  sx={{ minWidth: 200 }}
-                >
-                  {caseTypes.map((t) => (
-                    <MenuItem key={t} value={t}>
-                      {t}
-                    </MenuItem>
-                  ))}
-                </TextField>
-
-                {/* Months Past Due */}
-                <TextField
-                  select
-                  label="Months Past Due"
-                  value={monthsPastDueFilter}
-                  onChange={(e) => {
-                    setMonthsPastDueFilter(e.target.value);
-                    setPage(0);
-                  }}
-                  size="small"
-                  sx={{ minWidth: 160 }}
-                >
-                  {monthsPastDueOptions.map((opt) => (
-                    <MenuItem key={opt} value={opt}>
-                      {opt}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              </Stack>
-
-              <TextField
-                placeholder="Search by name, case title…"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  setPage(0);
-                }}
-                size="small"
-                sx={{ width: { xs: "100%", md: 360 } }}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon />
-                    </InputAdornment>
-                  ),
-                  endAdornment: search ? (
-                    <InputAdornment position="end">
-                      <IconButton size="small" onClick={() => setSearch("")}>
-                        ×
-                      </IconButton>
-                    </InputAdornment>
-                  ) : null,
-                }}
-              />
+      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "400px minmax(0, 1fr)" }, alignItems: "start" }}>
+        {/* The list */}
+        <Card sx={{ position: { lg: "sticky" }, top: { lg: 80 }, display: "flex", flexDirection: "column", maxHeight: { lg: "calc(100vh - 100px)" }, overflow: "hidden" }}>
+          <Tabs value={view} onChange={(e, v) => pickView(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile sx={{ borderBottom: 1, borderColor: "divider", minHeight: 46, px: 0.5 }}>
+            {VIEWS.map((v) => (
+              <Tab key={v.key} value={v.key} sx={{ textTransform: "none", fontWeight: 800, minHeight: 46, px: 1.25, minWidth: 0 }}
+                label={<Stack direction="row" spacing={0.75} alignItems="center"><span>{v.label}</span><Chip size="small" label={(counts[v.key] || 0).toLocaleString()} color={view === v.key ? "primary" : "default"} sx={{ height: 19, fontSize: 11, fontWeight: 800 }} /></Stack>} />
+            ))}
+          </Tabs>
+          <Stack direction="row" spacing={1} sx={{ p: 1.25, borderBottom: 1, borderColor: "divider" }}>
+            <TextField size="small" placeholder="Search name, case or phone" value={search} onChange={(e) => { setSearch(e.target.value); setShown(PAGE); }} sx={{ flex: 1 }}
+              InputProps={{ startAdornment: <InputAdornment position="start"><SearchRounded fontSize="small" /></InputAdornment> }} />
+            <TextField size="small" select value={sort} onChange={(e) => setSort(e.target.value)} sx={{ width: 150 }} SelectProps={{ renderValue: (v) => `Sort: ${SORTS[v].label}` }}>
+              {Object.entries(SORTS).map(([k, s]) => <MenuItem key={k} value={k}>{s.label}</MenuItem>)}
+            </TextField>
+            <Button size="small" variant={filtersOn ? "contained" : "outlined"} onClick={() => setShowFilters((v) => !v)} sx={{ minWidth: 40, px: 1 }} title="Case type and source"><TuneRounded fontSize="small" /></Button>
+          </Stack>
+          {showFilters && (
+            <Stack direction="row" spacing={1} sx={{ p: 1.25, pt: 0, borderBottom: 1, borderColor: "divider" }}>
+              <TextField size="small" select label="Case type" value={caseType} onChange={(e) => { setCaseType(e.target.value); setShown(PAGE); }} sx={{ flex: 1 }}>
+                {caseTypes.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+              </TextField>
+              <TextField size="small" select label="Source" value={source} onChange={(e) => { setSource(e.target.value); setShown(PAGE); }} sx={{ flex: 1 }}>
+                {["Any", "MyCase", "Rebuilt from MyCase", "MyCase, invoices to tag", "Typed by hand"].map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+              </TextField>
             </Stack>
-
-            <Divider sx={{ mb: 2 }} />
-
-            {/* Table */}
-            <TableContainer component={Paper} sx={{ borderRadius: 2 }}>
-              <Table size="small">
-                <TableHead>
-                  <TableRow sx={{ "& th": { fontWeight: 700 } }}>
-                    <TableCell sortDirection={orderBy === "firstName" ? order : false}>
-                      <TableSortLabel
-                        active={orderBy === "firstName"}
-                        direction={orderBy === "firstName" ? order : "asc"}
-                        onClick={() => handleRequestSort("firstName")}
-                      >
-                        Name
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell>Case Type</TableCell>
-                    <TableCell sortDirection={orderBy === "caseStatus" ? order : false}>
-                      <TableSortLabel
-                        active={orderBy === "caseStatus"}
-                        direction={orderBy === "caseStatus" ? order : "asc"}
-                        onClick={() => handleRequestSort("caseStatus")}
-                      >
-                        Case Status
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell>MyCase</TableCell>
-                    <TableCell
-                      align="right"
-                      sortDirection={orderBy === "computedAmountDue" ? order : false}
-                    >
-                      <TableSortLabel
-                        active={orderBy === "computedAmountDue"}
-                        direction={orderBy === "computedAmountDue" ? order : "asc"}
-                        onClick={() => handleRequestSort("computedAmountDue")}
-                      >
-                        Amount Due
-                      </TableSortLabel>
-                    </TableCell>
-                    <TableCell>Months Past Due</TableCell>
-                    <TableCell align="center">Actions</TableCell>
-                  </TableRow>
-                </TableHead>
-
-                <TableBody>
-                  {paginated.map((client) => (
-                    <TableRow key={client.id} hover>
-                      {/* ===== Name + compact case tag ===== */}
-                      <TableCell>
-                        <Stack spacing={0.25}>
-                          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
-                            <MuiLink href={`/client/${client.id}`} underline="hover">
-                              {client.firstName} {client.lastName}
-                            </MuiLink>
-                            {client.paymentArrangement && (
-                              <Chip size="small" label="On Arrangement" color="info" variant="outlined" />
-                            )}
-                          </Stack>
-
-                          {client.caseTitle && (
-                            <Tooltip title={client.caseTitle} placement="top" arrow>
-                              <Typography
-                                variant="caption"
-                                sx={{
-                                  color: "text.secondary",
-                                  maxWidth: 360,
-                                  display: { xs: "none", sm: "-webkit-box" },
-                                  WebkitLineClamp: 1,
-                                  WebkitBoxOrient: "vertical",
-                                  overflow: "hidden",
-                                  textOverflow: "ellipsis",
-                                  whiteSpace: "nowrap",
-                                }}
-                              >
-                                {buildCompactCaseTag(client)}
-                              </Typography>
-                            </Tooltip>
-                          )}
-                        </Stack>
-                      </TableCell>
-
-                      <TableCell sx={{ whiteSpace: "nowrap" }}>
-                        {client.caseType || "—"}
-                      </TableCell>
-
-                      <TableCell>
-                        {client.caseStatus ? (
-                          <Chip
-                            size="small"
-                            label={client.caseStatus}
-                            color={
-                              client.caseStatus === "ACTIVE"
-                                ? "success"
-                                : client.caseStatus === "FILED"
-                                ? "warning"
-                                : "default"
-                            }
-                            variant="filled"
-                          />
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-
-                      <TableCell>
-                        {client.myCaseLink ? (
-                          <Tooltip title="Open in MyCase">
-                            <IconButton
-                              size="small"
-                              href={client.myCaseLink}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              <OpenInNewIcon fontSize="inherit" />
-                            </IconButton>
-                          </Tooltip>
-                        ) : (
-                          "—"
-                        )}
-                      </TableCell>
-
-                      <TableCell align="right">
-                        ${Number(client.computedAmountDue || 0).toLocaleString()}
-                      </TableCell>
-
-                      <TableCell>
-                        {client.computedMissedMonths === 0 ? (
-                          <Chip size="small" label="Current" color="success" variant="filled" />
-                        ) : typeof client.computedPastDueLabel === "string" ? (
-                          <Chip
-                            size="small"
-                            label={client.computedPastDueLabel}
-                            color="error"
-                            variant="outlined"
-                          />
-                        ) : (
-                          client.computedPastDueLabel || "—"
-                        )}
-                      </TableCell>
-
-                      <TableCell align="center" sx={{ whiteSpace: "nowrap" }}>
-                        <Tooltip title="View">
-                          <IconButton href={`/client/${client.id}`} size="small">
-                            <VisibilityIcon fontSize="inherit" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Edit">
-                          <IconButton onClick={() => handleEdit(client)} size="small">
-                            <EditIcon fontSize="inherit" />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Delete">
-                          <IconButton
-                            onClick={() => setDeleteId(client.id)}
-                            size="small"
-                            sx={{ color: "error.main" }}
-                          >
-                            <DeleteIcon fontSize="inherit" />
-                          </IconButton>
-                        </Tooltip>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-
-                  {paginated.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={8} align="center" sx={{ py: 6, color: "text.secondary" }}>
-                        No clients found.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </TableContainer>
-
-            {/* Pagination */}
-            <TablePagination
-              component="div"
-              count={sorted.length}
-              page={page}
-              onPageChange={(_, newPage) => setPage(newPage)}
-              rowsPerPage={rowsPerPage}
-              onRowsPerPageChange={(e) => {
-                setRowsPerPage(parseInt(e.target.value, 10));
-                setPage(0);
-              }}
-              rowsPerPageOptions={[10, 25, 50]}
-              labelRowsPerPage="Rows per page:"
-            />
-          </CardContent>
+          )}
+          {loading && <LinearProgress />}
+          <Box ref={listRef} sx={{ overflowY: "auto", flex: 1, maxHeight: { xs: 420, lg: "none" } }}>
+            {list.slice(0, shown).map((r) => {
+              const on = r.id === selectedId;
+              const [label, color] = statusDot(r);
+              const contactAt = loggedNow[r.id] || r.lastContact?.at;
+              const days = daysSince(contactAt);
+              return (
+                <Box key={r.id} data-id={r.id} onClick={() => setSelectedId(r.id)}
+                  sx={{
+                    display: "grid", gridTemplateColumns: "34px minmax(0,1fr) auto", gap: 1.25, alignItems: "center", px: 1.75, py: 1.25, cursor: "pointer", position: "relative",
+                    borderBottom: 1, borderColor: "divider", bgcolor: on ? alpha(theme.palette.primary.main, 0.08) : "transparent",
+                    "&:hover": { bgcolor: on ? alpha(theme.palette.primary.main, 0.1) : alpha(theme.palette.primary.main, 0.03) },
+                    "&::before": on ? { content: '""', position: "absolute", left: 0, top: 8, bottom: 8, width: 3, borderRadius: 3, bgcolor: "primary.main" } : undefined,
+                  }}>
+                  <Box sx={{ width: 34, height: 34, borderRadius: "50%", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 12, bgcolor: alpha(theme.palette.primary.main, 0.1), color: "primary.main" }}>{initials(r.name)}</Box>
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="body2" fontWeight={800} noWrap>{r.name}</Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap component="div">
+                      {r.caseType && r.caseType !== "—" ? `${r.caseType} · ` : ""}
+                      <Box component="span" sx={{ color, fontWeight: 800 }}>● {label}</Box>
+                    </Typography>
+                  </Box>
+                  <Box sx={{ textAlign: "right" }}>
+                    <Typography variant="body2" fontWeight={800} color={r.amountDue > 0 ? "secondary.main" : "success.main"}>{r.amountDue > 0 ? money(r.amountDue) : r.awaitingPlan ? "—" : "$0"}</Typography>
+                    <Typography variant="caption" color={days == null || days >= 30 ? "error.main" : "text.secondary"} fontWeight={700} noWrap component="div">
+                      {days == null ? "never contacted" : days === 0 ? "contacted today" : `${days}d since contact`}
+                    </Typography>
+                  </Box>
+                </Box>
+              );
+            })}
+            {list.length > shown && (
+              <Box sx={{ p: 1.5, textAlign: "center" }}><Button size="small" onClick={() => setShown((s) => s + PAGE)}>Show {Math.min(PAGE, list.length - shown)} more</Button></Box>
+            )}
+            {!loading && list.length === 0 && <Typography color="text.secondary" sx={{ p: 4, textAlign: "center" }}>No clients match. Try another list or clear the search.</Typography>}
+          </Box>
+          <Stack direction="row" justifyContent="space-between" sx={{ px: 1.75, py: 1, borderTop: 1, borderColor: "divider", color: "text.secondary" }}>
+            <Typography variant="caption" fontWeight={700}>{index >= 0 ? `${(index + 1).toLocaleString()} of ` : ""}{list.length.toLocaleString()} clients{search.trim() ? " · searching all clients" : ""}</Typography>
+            <Typography variant="caption" fontWeight={700} sx={{ display: { xs: "none", sm: "block" } }}>↑ ↓ move · C call</Typography>
+          </Stack>
         </Card>
 
-        {/* Edit Modal */}
-        {editingClient && (
-          <EditClient
-            client={editingClient}
-            onClose={() => setEditingClient(null)}
-            onSave={() => setRefresh((f) => !f)}
-          />
-        )}
-
-        {/* Delete dialog */}
-        <Dialog open={Boolean(deleteId)} onClose={() => setDeleteId(null)}>
-          <DialogTitle>Delete Client</DialogTitle>
-          <DialogContent>
-            <Typography>Are you sure you want to delete this client?</Typography>
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setDeleteId(null)}>Cancel</Button>
-            <Button color="error" variant="contained" onClick={handleDelete}>
-              Delete
-            </Button>
-          </DialogActions>
-        </Dialog>
-
-        {/* Toast */}
-        <Snackbar
-          open={toast.open}
-          autoHideDuration={3000}
-          onClose={() => setToast((t) => ({ ...t, open: false }))}
-          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-        >
-          <Alert
-            onClose={() => setToast((t) => ({ ...t, open: false }))}
-            severity={toast.type}
-            variant="filled"
-            sx={{ width: "100%" }}
-          >
-            {toast.msg}
-          </Alert>
-        </Snackbar>
+        {/* The selected client */}
+        <ClientPanel
+          row={selected}
+          status={selected ? statusChip(selected) : null}
+          editor={editor}
+          admin={admin}
+          onEdit={openEditor}
+          onDelete={setDeleting}
+          onLogged={(id, at) => setLoggedNow((m) => ({ ...m, [id]: at }))}
+          notify={setToast}
+        />
       </Box>
-    </ThemeProvider>
+
+      {editing && <EditClient client={editing} onClose={() => setEditing(null)} onSave={() => setEditing(null)} />}
+
+      <Dialog open={!!deleting} onClose={() => setDeleting(null)}>
+        <DialogTitle>Delete {deleting?.name}?</DialogTitle>
+        <DialogContent>
+          <Typography>This permanently removes the client and their payment history from Collections. It cannot be undone. To stop billing someone, close the client from their profile instead.</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDeleting(null)}>Cancel</Button>
+          <Button color="error" variant="contained" onClick={confirmDelete}>Delete permanently</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Snackbar open={!!toast} autoHideDuration={4000} onClose={() => setToast(null)}>
+        {toast ? <Alert severity={toast.type} variant="filled">{toast.msg}</Alert> : <span />}
+      </Snackbar>
+    </Box>
   );
 }
-
-export default ClientList;

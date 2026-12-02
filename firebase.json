@@ -8,15 +8,17 @@
     ],
     "rewrites": [
       {
-        "source": "/api/mycase/callback",
-        "function": "mycaseCallback"
-      },
-      {
         "source": "**",
         "destination": "/index.html"
       }
     ]
   },
+  "firestore": [
+    {
+      "database": "mycase-rebuild",
+      "rules": "firestore.rules"
+    }
+  ],
   "functions": [
     {
       "source": "functions",

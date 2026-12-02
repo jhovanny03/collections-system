@@ -1,0 +1,12 @@
+{
+  "name": "collections-rules-tests",
+  "private": true,
+  "description": "Security rules tests for firestore.rules (run: npm test, needs Java and the Firebase CLI)",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project demo-collections-rules \"node --test rules.test.mjs\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0"
+  }
+}
