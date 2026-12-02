@@ -41,7 +41,7 @@ function downloadCsv(name, header, rows) {
 }
 
 export default function DataQuality() {
-  const { rows, ready, generatedAt, refresh, refreshing, source } = useBook();
+  const { rows, ready } = useBook();
   const { counts } = useWorkQueue();
   const { isEditorOrHigher } = useAuth();
   const editor = isEditorOrHigher();
@@ -114,13 +114,6 @@ export default function DataQuality() {
       <PageHeader
         title="Data quality"
         subtitle="What makes the numbers less reliable, and the fix for each. Nothing changes until someone decides."
-        actions={
-          source === "prepared" && (
-            <Button variant="outlined" disabled={refreshing} onClick={() => refresh().catch((e) => setError(`Could not update: ${e.message}`))}>
-              {refreshing ? "Updating figures…" : `Update figures${generatedAt ? ` (as of ${generatedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })})` : ""}`}
-            </Button>
-          )
-        }
       />
       {!ready && <LinearProgress sx={{ mb: 2 }} />}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>{error}</Alert>}

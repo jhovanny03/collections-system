@@ -121,7 +121,15 @@ Original notes for this step:
 - 11 clients the team worked on are on the live November follow-up list but not on the
   rebuild's (listed as "skipped" in the report).
 
-### 7. ☐ Sign-off on the preview link
+### 7. ☐ Sign-off on the preview link: preview up 12/02/2026
+**https://collectionsapp-7d351--golive-check-q6gykuqz.web.app** (expires 12/09/2026)
+- Built for `mycase-rebuild`; the live link still serves the old build.
+- The domain is already authorized for Google sign-in.
+- Buttons that call server functions still go to the live (old) functions, because the new ones
+  deploy on go-live day. Case Setup actions, inviting users and "Refresh figures" can fail or act
+  on old data there. Notes, promises and follow-up statuses save straight to `mycase-rebuild`.
+
+Original notes for this step:
 Build the app for `mycase-rebuild` and put it on a temporary preview link on the same site.
 The live link doesn't change.
 
@@ -147,12 +155,27 @@ read-only for about 30 minutes.
 | 3 | ☐ Run one last local sync so every payment is in (it also refreshes the figures) | `$env:KEY_VAULT_NAME="unused-local-sync"; ..\MyCase-Integration\node_modules\.bin\tsx local-sync.ts` |
 | 3b | ☐ Check typed payments against MyCase; give billing whatever is still missing | `node catchup-check.js` |
 | 4 | ☐ Build the shared math | `node scripts/build-shared.js` |
-| 5 | ☐ Deploy the functions (now pointed at `mycase-rebuild`) | `firebase deploy --only functions` |
+| 5 | ☐ Deploy the functions (now pointed at `mycase-rebuild` by `functions/.env.collectionsapp-7d351`). Answer **Yes** when it asks to delete the 4 old functions (see the note below) | `$env:FUNCTIONS_DISCOVERY_TIMEOUT='120'; firebase deploy --only functions --project collectionsapp-7d351` |
 | 6 | ☐ Build the app for `mycase-rebuild` | `$env:REACT_APP_FIRESTORE_DATABASE="mycase-rebuild"; npm run build` |
 | 7 | ☐ Deploy the app to the live link | `firebase deploy --only hosting` |
 | 7b | ☐ Put the tightened rules on `(default)` too, so the old database can't be used to get around them | add `{ "database": "(default)", "rules": "firestore.rules" }` to `firestore` in `firebase.json`, then `firebase deploy --only firestore --project collectionsapp-7d351` and check both in the console |
 | 8 | ☐ Check (below) | |
 | 9 | ☐ Tell the team they can work again | Message |
+
+**Functions deploy, dry-run 12/02/2026** (`--dry-run`: passed):
+- **Google services:** every one the functions need is already on.
+- **Secrets:** the functions' service accounts were given access to all five.
+- **Load time:** the code takes more than Firebase's default 10 seconds to load from OneDrive,
+  so the deploy needs `FUNCTIONS_DISCOVERY_TIMEOUT=120`, as in step 5.
+- **Old functions:** the live project has 5 functions. `generateFollowUpsCohort` is kept
+  (updated). These 4 are not in the new code and the deploy will offer to delete them:
+  - `inviteUserHttp`, `deleteUserHttp`: the old app's user admin, replaced by
+    `inviteUser`/`deleteUser`
+  - `generateResetLinkHttp`: email/password reset; sign-in is Google only now
+  - `mycaseCallback`: the old MyCase login callback; MyCase now redirects to the Azure service
+- **Hourly MyCase sync:** `importMyCasePayments` runs every 60 minutes and recalculates the
+  figures at the end of each run. Home no longer has a Refresh button: it shows when MyCase
+  last synced, with the exact time.
 
 Step 6 matters: without that setting, the build reads the old database. The orange
 "rebuild" banner must **not** show on the live link. If it does, the local

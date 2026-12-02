@@ -40,6 +40,11 @@ const ago = (d) => {
   if (h < 36) return `${h} h ago`;
   return `${Math.round(h / 24)} days ago`;
 };
+// "Dec 2, 11:58 AM" (today: just "11:58 AM")
+const syncTime = (d) => {
+  const today = new Date().toDateString() === d.toDateString();
+  return d.toLocaleString("en-US", today ? { hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
 const greeting = () => {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
@@ -111,7 +116,7 @@ export default function Home() {
   const colors = chartColors(theme.palette.mode);
   const { user, isEditorOrHigher } = useAuth();
   // Prepared figures (src/data/BookProvider.jsx): no download of every client.
-  const { summaryReady, rows, recent: payments, summary: s, months, byMonth, daily, mycaseMonth, generatedAt, refresh, refreshing, source } = useBook();
+  const { summaryReady, rows, recent: payments, summary: s, months, byMonth, daily, mycaseMonth, generatedAt } = useBook();
   // The cards and charts need only the summary; lists built from rows fill in a moment later.
   const loading = !summaryReady;
   const { counts } = useWorkQueue();
@@ -211,15 +216,15 @@ export default function Home() {
         subtitle={new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
         actions={
           <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-            <Chip icon={<SyncRounded />} label={`MyCase synced ${ago(lastSync)}`} color={lastSync && Date.now() - lastSync.getTime() < 3 * 3600e3 ? "success" : "warning"} variant="outlined" />
-            {source === "prepared" && (
-              <Chip
-                label={refreshing ? "Updating figures…" : `Figures as of ${generatedAt ? generatedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "—"} · Refresh`}
-                onClick={editor && !refreshing ? () => refresh().catch((e) => alert(`Could not refresh: ${e.message}`)) : undefined}
-                variant="outlined"
-                title="Figures are prepared on the server after each MyCase sync and RingCentral import. Refresh after pausing, skipping or changing a plan to see it here right away."
-              />
-            )}
+            {/* MyCase syncs every hour and the figures are recalculated right after
+                (functions importMyCasePayments), so there is no Refresh button. */}
+            <Chip
+              icon={<SyncRounded />}
+              label={`MyCase synced ${ago(lastSync)}${lastSync ? ` · ${syncTime(lastSync)}` : ""}`}
+              color={lastSync && Date.now() - lastSync.getTime() < 3 * 3600e3 ? "success" : "warning"}
+              variant="outlined"
+              title={`MyCase payments sync every hour and the figures update right after.${generatedAt ? ` Figures as of ${syncTime(generatedAt)}.` : ""}`}
+            />
           </Stack>
         }
       />
