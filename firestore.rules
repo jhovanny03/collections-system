@@ -1,0 +1,94 @@
+rules_version = '2';
+// Collections security rules (12/02/2026). Same rules for "(default)" and "mycase-rebuild".
+//
+// Who can do what (roles as in src/auth/permissions.js, lowest to highest):
+//   basic (Viewer)       read everything; change only their own name / phone / photo
+//   editor (Billing)     + write clients, payments, follow-ups, promises, Case Setup data
+//   lead (Team lead)     same as editor here
+//   admin, master        + manage users (roles, disabling); only master can make a master
+// Only signed-in @rahmanlawpllc.com Google accounts get in, and a disabled account gets
+// nothing (except the owner, who can never be locked out). Nobody can raise their own role.
+// The Cloud Functions use the Admin SDK and are not affected by these rules.
+// Tests: rules-tests/ (npm test, runs the Firestore emulator).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /* ------------------------------ who is asking ------------------------------ */
+    function owner() {
+      return request.auth.token.email.lower() == 'jhovanny@rahmanlawpllc.com';
+    }
+    function firm() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower().matches('.*@rahmanlawpllc[.]com');
+    }
+    function me() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+    function hasProfile() {
+      return exists(me());
+    }
+    function storedRole() {
+      return get(me()).data.get('role', 'basic');
+    }
+    function role() {
+      return owner() ? 'master'
+        : (hasProfile() && storedRole() in ['basic', 'editor', 'lead', 'admin', 'master']) ? storedRole()
+        : 'basic';
+    }
+    function active() {
+      return firm() && (owner() || !hasProfile() || get(me()).data.get('disabled', false) != true);
+    }
+    function reader() {
+      return active();
+    }
+    function editor() {
+      return active() && role() in ['editor', 'lead', 'admin', 'master'];
+    }
+    function admin() {
+      return active() && role() in ['admin', 'master'];
+    }
+    function master() {
+      return active() && role() == 'master';
+    }
+
+    /* ---------------------------------- users ---------------------------------- */
+    match /users/{uid} {
+      allow read: if reader();
+
+      // First sign-in: your own profile, as a Viewer (the owner as master).
+      allow create: if firm() && request.auth.uid == uid
+        && request.resource.data.get('role', 'basic') == (owner() ? 'master' : 'basic')
+        && request.resource.data.get('disabled', false) == false;
+
+      // Your own profile: anything but role, disabled and email. An old profile with no
+      // role may get the default one (src/auth/AuthProvider.jsx does this).
+      allow update: if (active() && request.auth.uid == uid
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'disabled', 'email']))
+        || (active() && request.auth.uid == uid && !('role' in resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+          && request.resource.data.role == (owner() ? 'master' : 'basic'));
+
+      // Admins manage other people; only the owner account (master) can make a master
+      // or change a master's profile.
+      allow update: if admin()
+        && (request.resource.data.get('role', 'basic') != 'master' || master())
+        && (resource.data.get('role', 'basic') != 'master' || master())
+        && request.resource.data.get('role', 'basic') in ['basic', 'editor', 'lead', 'admin', 'master'];
+
+      allow delete: if admin() && (resource.data.get('role', 'basic') != 'master' || master());
+    }
+
+    /* ------------------------------ everything else ----------------------------- */
+    // Clients, payments, follow-ups, promises, MyCase mirror, prepared figures, reports...
+    // Everyone in the firm reads; the billing team and up write. Collections only the
+    // server writes (MyCase mirror, portfolio, RingCentral) are written by the functions,
+    // which these rules do not limit.
+    // (Rules that match the same document add up, so "users" is left out here: otherwise
+    // the billing team could change roles through this rule.)
+    match /{collection}/{document=**} {
+      allow read: if reader();
+      allow write: if editor() && collection != 'users';
+    }
+  }
+}

@@ -40,7 +40,10 @@ These can be done any day before. None of them changes what the team sees today.
 - Check: a call to `https://<service>/feed/cases` with header `x-feed-token: <token>` returns
   cases, and a call without the header is refused.
 
-### 4. ☐ Set the function secrets (Firebase)
+### 4. ✅ Set the function secrets (Firebase): done 12/02/2026
+All five secrets were stored by `collections-rebuild/set-function-secrets.ps1`. Only the
+`.env.collectionsapp-7d351` file below is left, and it is created on go-live day: deploying
+the functions with it switches them to `mycase-rebuild`.
 Install the Firebase CLI if needed (`npm i -g firebase-tools`) and sign in (`firebase login`)
 with an account that is an owner of `collectionsapp-7d351`.
 
@@ -60,7 +63,23 @@ FIRESTORE_DATABASE=mycase-rebuild
 MYCASE_FEED_URL=https://<service from step 3>
 ```
 
-### 5. ☐ Check the database security rules
+### 5. ✅ Database security rules: tightened 12/02/2026
+- Both databases had the same old rules. Any signed-in account could read and write
+  everything, including its own `users/{uid}` role.
+- New `firestore.rules`:
+  - Only verified `@rahmanlawpllc.com` accounts get in, and disabled accounts get nothing.
+  - Viewers read only, plus their own name, phone and photo.
+  - The billing team and up write data.
+  - Admins manage users; only the owner makes a master.
+  - Nobody raises their own role.
+- 17 emulator tests in `rules-tests/` (`npm test`), all passing.
+- **Live on `mycase-rebuild` since 12/02**
+  (`firebase deploy --only firestore:mycase-rebuild --project collectionsapp-7d351`).
+  Checked in the local app as the owner: Home, Clients, a client page, Follow-ups and Users &
+  roles all load, and saving a user works.
+- `(default)` keeps the old rules until go-live day (step 7b below).
+
+Original notes for this step:
 - Firestore rules are set **per database**. In the Firebase console (Firestore → choose
   `mycase-rebuild` → Rules), make sure they match the rules on `(default)`.
 - The local test app already reads `mycase-rebuild` with real sign-ins, so they are probably
@@ -131,6 +150,7 @@ read-only for about 30 minutes.
 | 5 | ☐ Deploy the functions (now pointed at `mycase-rebuild`) | `firebase deploy --only functions` |
 | 6 | ☐ Build the app for `mycase-rebuild` | `$env:REACT_APP_FIRESTORE_DATABASE="mycase-rebuild"; npm run build` |
 | 7 | ☐ Deploy the app to the live link | `firebase deploy --only hosting` |
+| 7b | ☐ Put the tightened rules on `(default)` too, so the old database can't be used to get around them | add `{ "database": "(default)", "rules": "firestore.rules" }` to `firestore` in `firebase.json`, then `firebase deploy --only firestore --project collectionsapp-7d351` and check both in the console |
 | 8 | ☐ Check (below) | |
 | 9 | ☐ Tell the team they can work again | Message |
 
