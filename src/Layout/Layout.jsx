@@ -5,7 +5,6 @@ import {
   AppBar, Toolbar, IconButton, Box, Menu, MenuItem, Avatar, useTheme, useMediaQuery, ListItemIcon,
   Badge, ListItemText, Divider, Typography, Autocomplete, TextField, InputAdornment, Chip, Tooltip,
 } from "@mui/material";
-import { alpha } from "@mui/material/styles";
 import MenuRounded from "@mui/icons-material/MenuRounded";
 import LogoutRounded from "@mui/icons-material/LogoutRounded";
 import LightModeRounded from "@mui/icons-material/LightModeRounded";
@@ -15,10 +14,9 @@ import SearchRounded from "@mui/icons-material/SearchRounded";
 import AccountCircleRounded from "@mui/icons-material/AccountCircleRounded";
 import ManageAccountsRounded from "@mui/icons-material/ManageAccountsRounded";
 import { useLocation, useNavigate, matchPath } from "react-router-dom";
-import Sidebar from "./Sidebar";
+import Sidebar, { GlassBackdrop, glass, GUTTER } from "./Sidebar";
 import { useAuth } from "../auth/useAuth";
 import { ROLE_LABELS } from "../auth/permissions";
-import { IS_REBUILD_DATABASE, DATABASE_ID } from "../firebase";
 import { useBook } from "../data/BookProvider";
 import { useWorkQueue } from "../data/WorkQueueProvider";
 import { BRAND } from "../theme/brand";
@@ -119,15 +117,32 @@ export default function Layout({ children, mode, toggleColorMode }) {
     [clients]
   );
 
+  // The top bar is made of the same glass as the sidebar.
+  const glassTop = glass(theme.palette.mode === "dark");
+
   return (
     <Box sx={{ display: "flex", minHeight: "100vh" }}>
+      {/* Brand colors drifting behind the app, seen through the glass sidebar */}
+      <GlassBackdrop />
       <Sidebar open={sidebarOpen} onToggle={toggleSidebar} />
 
-      <Box component="main" sx={{ flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <Box component="main" sx={{ position: "relative", zIndex: 1, flexGrow: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <AppBar
           position="sticky"
           elevation={0}
-          sx={{ bgcolor: alpha(theme.palette.background.default, 0.88), backdropFilter: "blur(8px)", color: "text.primary", borderBottom: `1px solid ${theme.palette.divider}` }}
+          sx={{
+            top: GUTTER,
+            mt: `${GUTTER}px`,
+            mr: `${GUTTER}px`,
+            width: "auto",
+            borderRadius: "22px",
+            color: "text.primary",
+            background: glassTop.sheet,
+            backdropFilter: "blur(28px) saturate(185%)",
+            WebkitBackdropFilter: "blur(28px) saturate(185%)",
+            border: `1px solid ${glassTop.edge}`,
+            boxShadow: glassTop.barShadow,
+          }}
         >
           <Toolbar sx={{ gap: 1.5, minHeight: { xs: 60, md: 64 } }}>
             <IconButton edge="start" onClick={toggleSidebar} aria-label="Toggle menu">
@@ -199,11 +214,6 @@ export default function Layout({ children, mode, toggleColorMode }) {
             </IconButton>
           </Toolbar>
 
-          {IS_REBUILD_DATABASE && (
-            <Box sx={{ px: 2, py: 0.5, bgcolor: BRAND.amberSoft, color: "#5C3A00", fontSize: 13, borderTop: "1px solid #F3D7A6" }}>
-              <b>MyCase rebuild copy</b> ({DATABASE_ID}): payment history rebuilt from MyCase. The original data is untouched.
-            </Box>
-          )}
         </AppBar>
 
         {/* Account menu */}
