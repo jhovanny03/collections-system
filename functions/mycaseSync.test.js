@@ -366,3 +366,24 @@ test("a new intake case that paid its initial and has no plan invoice yet still 
   assert.equal(caseFlags(fresh, [inv({ caseId: "9", paid: 1000 })], [], null, now).setupReason, "unpaid");
   assert.equal(caseFlags(fresh, [inv({ caseId: "9", total: 150, paid: 150, balance: 0 })], [], null, now).needsSetup, false); // consultation only
 });
+
+test("runAll: every run is recorded (markRun), even when MyCase has nothing new", async () => {
+  let marked = 0;
+  let cursorSaves = 0;
+  const store = {
+    getCursor: async () => null,
+    saveCursor: async () => { cursorSaves++; },
+    upsertMirror: async () => {},
+    loadClientsByCaseId: async () => new Map(),
+    refreshCases: async () => 0,
+    importPayment: async () => "imported",
+    addReview: async () => {},
+    markRun: async () => { marked++; },
+  };
+  const empty = { next_cursor: null, has_more: false };
+  const pages = { "/feed/cases": { ...empty, cases: [] }, "/feed/invoices": { ...empty, invoices: [] }, "/feed/payments": { ...empty, payments: [] } };
+  const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => pages[new URL(url).pathname] });
+  await runAll({ store, baseUrl: "http://x", token: "t", fetchImpl, log: {} });
+  assert.equal(cursorSaves, 0); // nothing new, so the old "updatedAt" would not move
+  assert.equal(marked, 1); // but the run itself is recorded
+});

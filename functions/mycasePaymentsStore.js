@@ -30,6 +30,11 @@ function createFirestoreStore(db) {
       await db.doc(cursorDoc(kind)).set({ cursor, updatedAt: new Date().toISOString() }, { merge: true });
     },
 
+    /** Every finished sync run, even one that found nothing new (Home shows its time). */
+    async markRun(at = new Date().toISOString()) {
+      await db.doc(cursorDoc("payments")).set({ lastRunAt: at }, { merge: true });
+    },
+
     /** Upsert feed rows. merge keeps the computed fields on mycaseCases. */
     async upsertMirror(kind, rows) {
       const col = db.collection(MIRROR[kind]);

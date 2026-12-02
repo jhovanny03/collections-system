@@ -521,6 +521,14 @@ async function runAll({ store, baseUrl, token, fetchImpl, log = console }) {
   }
   const stats = { cases: cases.rows, invoices: invoices.rows, casesRefreshed: touched.size, needsSetup: flagged, autoCreated, payments, mycaseReceived: received, newInvoices, closures: closures && { closed: closures.closed, reopened: closures.reopened, filed: closures.filed }, phones, linkIssues, portfolio };
   if (log.info) log.info("MyCase sync", stats);
+  // Recorded on every run, so "MyCase synced" on Home is the last run, not the last change.
+  if (store.markRun) {
+    try {
+      await store.markRun();
+    } catch (e) {
+      if (log.warn) log.warn("Sync run time not saved:", e.message);
+    }
+  }
   return stats;
 }
 

@@ -57,7 +57,8 @@ function useLastSync() {
     () =>
       onSnapshot(
         doc(db, "integrations", "mycasePayments"),
-        (s) => setAt(s.exists() ? parseDate(s.data().updatedAt) : null),
+        // lastRunAt: every hourly run, even with nothing new; updatedAt: older runs.
+        (s) => setAt(s.exists() ? parseDate(s.data().lastRunAt || s.data().updatedAt) : null),
         () => setAt(null)
       ),
     []
