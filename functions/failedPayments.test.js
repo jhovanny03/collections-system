@@ -44,3 +44,22 @@ test("only contact after the first failed try counts", () => {
   assert.equal(contactAfter(client, "2026-11-15"), null);
   assert.equal(contactAfter(client, "2026-11-01").outcome, "No answer");
 });
+
+test("a failed refund retried many times is counted once; a refund sent later drops off", () => {
+  const R = (caseId, invoiceId, date, amount, status = "error") => ({ caseId, invoiceId, date, amount, status, type: "REFUND", notes: "", clientName: `Client ${caseId}` });
+  const payments = [
+    // Wendy Gray: a $1,000 refund retried 7 times and a $500 refund retried 4 times
+    ...["19", "19", "19", "19", "19", "30", "30"].map((d) => R("W", "inv1", `2026-11-${d}`, -1000)),
+    ...["19", "19", "30", "30"].map((d) => R("W", "inv1", `2026-11-${d}`, -500)),
+    // Vishvas: $4,350 failed; a $500 refund failed once, then went through
+    R("V", "inv2", "2026-11-02", -4350), R("V", "inv3", "2026-11-02", -500), R("V", "inv3", "2026-11-02", -500, "success"),
+  ];
+  const r = failedPaymentsReport(payments, { byCase: new Map(), months: ["2026-11"], todayIso: "2026-12-02" })["2026-11"];
+  const w = r.refunds.find((x) => x.caseId === "W");
+  assert.equal(w.amount, 1500);
+  assert.equal(w.count, 2);
+  assert.equal(w.tries, 11);
+  const v = r.refunds.find((x) => x.caseId === "V");
+  assert.equal(v.amount, 4350);
+  assert.equal(v.tries, 1);
+});

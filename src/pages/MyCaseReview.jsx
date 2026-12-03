@@ -393,7 +393,7 @@ export default function MyCaseReview() {
     setBusy((b) => ({ ...b, [id]: true }));
     setNotes((n) => ({ ...n, [id]: "" }));
     try {
-      const fn = httpsCallable(getFunctions(app), "resolveMyCaseReview");
+      const fn = httpsCallable(getFunctions(app), "resolveMyCaseReview", { timeout: 300000 });
       const { data } = await fn({ reviewId: id, action, ...(role ? { role } : {}), ...(plan ? { plan } : {}), ...(svc ? { service: svc } : {}) });
       if (data.status === "open") {
         const why = REASONS[data.detail]?.label || data.detail;

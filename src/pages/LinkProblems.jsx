@@ -238,7 +238,7 @@ export default function LinkProblems({ search = "" }) {
     setBusy((b) => ({ ...b, [key]: true }));
     setNotes((n) => ({ ...n, [key]: "" }));
     try {
-      await httpsCallable(getFunctions(app), fn)(payload);
+      await httpsCallable(getFunctions(app), fn, { timeout: 300000 })(payload);
       setNotes((n) => ({ ...n, [key]: done }));
     } catch (e) {
       console.error(e);

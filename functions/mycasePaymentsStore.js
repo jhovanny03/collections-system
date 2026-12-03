@@ -47,6 +47,21 @@ function createFirestoreStore(db) {
     },
 
     /** Map of MyCase case ID -> clients whose myCaseLink points at that case. */
+    /**
+     * The client(s) on one MyCase case, as the same Map shape as loadClientsByCaseId but
+     * with only that case: Case Setup and MyCase Review actions need one case, and reading
+     * all clients for each of them made saving a plan take minutes. Clients are found by
+     * mycaseCaseId, which every client carries: rebuilt, linked and MyCase-created ones, and
+     * (since 12/02/2026) the app's Create / Edit client save it with the MyCase link.
+     */
+    async loadClientsForCase(caseId) {
+      const id = String(caseId);
+      const list = (await db.collection("clients").where("mycaseCaseId", "==", id).get()).docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((c) => !c.mycaseExcluded);
+      return list.length ? new Map([[id, list]]) : new Map();
+    },
+
     async loadClientsByCaseId() {
       const map = new Map();
       const snap = await db.collection("clients").get();
@@ -525,7 +540,7 @@ async function markNoPlanNeeded(db, { caseId, by }) {
   const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
   const caseSnap = await caseRef.get();
   if (!caseSnap.exists) throw new Error("Case not found in the MyCase mirror.");
-  const tracked = (await createFirestoreStore(db).loadClientsByCaseId()).get(String(caseId)) || [];
+  const tracked = (await createFirestoreStore(db).loadClientsForCase(caseId)).get(String(caseId)) || [];
   if (tracked.length !== 1 || !tracked[0].awaitingPlan) throw new Error("This case is not waiting for a plan.");
   const client = tracked[0];
   const invoices = (await db.collection(MIRROR.invoices).where("caseId", "==", String(caseId)).get()).docs.map((d) => d.data());
@@ -563,7 +578,7 @@ async function setupCase(db, { caseId, roles, plans, by, services = {} }) {
   const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
   const caseSnap = await caseRef.get();
   if (!caseSnap.exists) throw new Error("Case not found in the MyCase mirror.");
-  const tracked = (await store.loadClientsByCaseId()).get(String(caseId)) || [];
+  const tracked = (await store.loadClientsForCase(caseId)).get(String(caseId)) || [];
   const waiting = tracked.length === 1 && tracked[0].awaitingPlan ? tracked[0] : null;
   if (tracked.length && !waiting) throw new Error("This case already has a Collections record.");
 
@@ -691,7 +706,7 @@ async function retagCase(db, { caseId, roles, plans, by, services = {} }) {
   // Close review items the new tags settle, and refresh the case's flags.
   const store = createFirestoreStore(db);
   await retryCaseReviews(db, caseId);
-  await store.refreshCases([String(caseId)], await store.loadClientsByCaseId());
+  await store.refreshCases([String(caseId)], await store.loadClientsForCase(caseId));
   return { clientId, ...result.stats };
 }
 
@@ -711,13 +726,13 @@ async function retryReviewItem(db, reviewId, byEmail = null) {
   const store = createFirestoreStore(db);
   // A new invoice with no payment yet: done once its invoice is tagged (here or in Case Setup).
   if (item.reason === "new_invoice" || !item.raw) {
-    const c = ((await store.loadClientsByCaseId()).get(String(item.caseId)) || [])[0];
+    const c = ((await store.loadClientsForCase(item.caseId)).get(String(item.caseId)) || [])[0];
     const role = c && (c.invoiceRoles || {})[String(item.invoiceId)];
     if (!role) return { status: "open", detail: "new_invoice" };
     await ref.update({ status: "resolved", resolution: "invoice_tagged", resolvedAt: new Date().toISOString(), resolvedBy: byEmail, taggedAs: role, clientId: c.id });
     return { status: "resolved", detail: "invoice_tagged" };
   }
-  const decision = classifyPayment(item.raw, await store.loadClientsByCaseId());
+  const decision = classifyPayment(item.raw, await store.loadClientsForCase(item.caseId));
   if (decision.action === "ignore") {
     // e.g. the invoice was tagged "other": nothing to import, so the item is done.
     await ref.update({ status: "resolved", resolution: `not_counted_${decision.reason}`, resolvedAt: new Date().toISOString(), resolvedBy: byEmail, clientId: decision.client ? decision.client.id : item.clientId || null });
@@ -763,7 +778,7 @@ async function tagReviewItem(db, reviewId, role, byEmail, plan, service = null) 
   const item = snap.data();
   const invoiceId = item.invoiceId || (item.raw && item.raw.invoice_id);
   if (!invoiceId) throw new Error("This payment has no invoice to tag.");
-  const clients = (await createFirestoreStore(db).loadClientsByCaseId()).get(String(item.caseId)) || [];
+  const clients = (await createFirestoreStore(db).loadClientsForCase(item.caseId)).get(String(item.caseId)) || [];
   if (clients.length !== 1) throw new Error("Could not find exactly one client for this case.");
   const client = clients[0];
   const roles = client.invoiceRoles || {};
@@ -817,7 +832,7 @@ async function tagReviewItem(db, reviewId, role, byEmail, plan, service = null) 
   // The tag changes what the case owes (e.g. a second initial invoice): refresh its flags
   // now so Initial payments and Case Setup show it without waiting for the next sync.
   const store = createFirestoreStore(db);
-  await store.refreshCases([String(item.caseId)], await store.loadClientsByCaseId());
+  await store.refreshCases([String(item.caseId)], await store.loadClientsForCase(item.caseId));
   return { ...clicked, paymentsSettled: resolved };
 }
 

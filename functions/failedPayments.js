@@ -57,6 +57,10 @@ function failedPaymentsReport(payments, { byCase = new Map(), months = [], today
   }
   paidByCase.forEach((l) => l.sort((a, b) => a.d.localeCompare(b.d)));
 
+  // Refunds MyCase did send, any month (a failed try can be resent and go through later).
+  const sentRefunds = payments
+    .filter((p) => String(p.status || "").toLowerCase() === "success" && Number(p.amount) < 0)
+    .map((p) => ({ caseId: String(p.caseId || ""), invoiceId: String(p.invoiceId || ""), amount: -Number(p.amount), d: String(p.date).slice(0, 10) }));
   const out = {};
   for (const ym of months) {
     const inMonth = payments.filter((p) => ymOf(p.date) === ym);
@@ -102,15 +106,32 @@ function failedPaymentsReport(payments, { byCase = new Map(), months = [], today
     }
     clients.sort((a, b) => b.last.localeCompare(a.last) || b.tries.length - a.tries.length);
 
-    // Refunds MyCase couldn't send (for billing), grouped by case.
+    // Refunds MyCase couldn't send (for billing), grouped by case. MyCase records every
+    // retry of a refund as its own failed payment, so one refund retried 7 times is 7 rows:
+    // a refund is one (invoice, amount) and is counted once, with its tries apart. A refund
+    // that went through later (a successful refund of the same amount on the same invoice,
+    // on or after the failed try) is no longer owed and is left out.
     const refunds = new Map();
+    const pending = new Map(); // caseId|invoiceId|amount -> { tries, last }
     for (const p of inMonth.filter(isFailedRefund)) {
+      const k = `${p.caseId || ""}|${p.invoiceId || ""}|${-Number(p.amount)}`;
+      const e = pending.get(k) || { p, tries: 0, last: "" };
+      e.tries++;
+      if (String(p.date).slice(0, 10) > e.last) e.last = String(p.date).slice(0, 10);
+      pending.set(k, e);
+    }
+    for (const e of pending.values()) {
+      const { p } = e;
+      const amount = -Number(p.amount);
+      const sentLater = sentRefunds.some((s) => s.caseId === String(p.caseId || "") && s.invoiceId === String(p.invoiceId || "") && Math.abs(s.amount - amount) < 0.005 && s.d >= String(p.date).slice(0, 10));
+      if (sentLater) continue;
       const id = String(p.caseId || "");
       const info = byCase.get(id);
-      const r = refunds.get(id) || { caseId: id, clientId: info && info.row ? info.row.id : null, name: info && info.row ? info.row.name : p.clientName || `Case ${id}`, tries: 0, amount: 0, last: "" };
-      r.tries++;
-      r.amount += -Number(p.amount);
-      if (String(p.date) > r.last) r.last = String(p.date).slice(0, 10);
+      const r = refunds.get(id) || { caseId: id, clientId: info && info.row ? info.row.id : null, name: info && info.row ? info.row.name : p.clientName || `Case ${id}`, tries: 0, count: 0, amount: 0, last: "" };
+      r.tries += e.tries;
+      r.count += 1;
+      r.amount += amount;
+      if (e.last > r.last) r.last = e.last;
       refunds.set(id, r);
     }
 

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import db from "./firebase";
 import { FEATURES } from "./config/features";
 import { doc, updateDoc } from "firebase/firestore";
+import { caseIdFromLink } from "./billing/mycaseOverlay";
 import {
   Dialog,
   DialogTitle,
@@ -77,6 +78,8 @@ export default function EditClient({ client, onClose, onSave }) {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       myCaseLink: myCaseLink.trim(),
+      // Keep the case id in step with the link (Case Setup and MyCase Review find the client by it).
+      ...(caseIdFromLink(myCaseLink) ? { mycaseCaseId: caseIdFromLink(myCaseLink) } : {}),
       // A MyCase record's case type is kept in step by the sync; never written from here.
       ...(locked ? {} : { caseType }),
       caseStatus,

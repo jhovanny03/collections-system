@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import db from "./firebase";
 import { collection, addDoc, doc, getDoc } from "firebase/firestore";
+import { caseIdFromLink } from "./billing/mycaseOverlay";
 
 // Reuse your existing invoice editor (exact same behavior)
 import InvoiceSection from "./InvoiceSection";
@@ -78,6 +79,8 @@ export default function CreateClient({ onClientCreated }) {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       myCaseLink: myCaseLink.trim(),
+      // The case id from the link: Case Setup and MyCase Review find the client by it.
+      ...(caseIdFromLink(myCaseLink) ? { mycaseCaseId: caseIdFromLink(myCaseLink) } : {}),
       caseType,
       caseStatus,
       status: "active", // default status for new client

@@ -841,6 +841,14 @@ exports.importMyCasePayments = onSchedule(
   }
 );
 
+// Case Setup and MyCase Review actions read every client to find the one on a case (and
+// rebuild its payment history): more than the 256MB / 60s defaults, which ended in
+// "internal" errors when billing saved a plan after go-live (12/02/2026).
+const CASE_SETUP_RUNTIME = { timeoutSeconds: 300, memory: "1GB" };
+// The three billing uses all day (save a plan, retag, resolve a review) keep one copy
+// always running, so nobody waits for a cold start (a small monthly cost each).
+const CASE_SETUP_WARM = { ...CASE_SETUP_RUNTIME, minInstances: 1 };
+
 /* Callable only by editor / admin / master (same roles as the Follow Ups page). */
 const MASTER_EMAIL = "jhovanny@rahmanlawpllc.com";
 
@@ -929,7 +937,7 @@ exports.deleteUser = functions.https.onCall(async (data, context) => {
 });
 
 /* Review actions for payments the importer would not guess about. */
-exports.resolveMyCaseReview = functions.https.onCall(async (data, context) => {
+exports.resolveMyCaseReview = functions.runWith(CASE_SETUP_WARM).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const reviewId = String((data && data.reviewId) || "");
   const action = String((data && data.action) || "");
@@ -955,7 +963,7 @@ exports.resolveMyCaseReview = functions.https.onCall(async (data, context) => {
 });
 
 /* Case Setup, "Link problems": point a record at its MyCase case, or keep one of several. */
-exports.linkMyCaseClient = functions.https.onCall(async (data, context) => {
+exports.linkMyCaseClient = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const clientId = String((data && data.clientId) || "");
   const caseId = String((data && data.caseId) || "");
@@ -967,7 +975,7 @@ exports.linkMyCaseClient = functions.https.onCall(async (data, context) => {
   }
 });
 
-exports.keepMyCaseRecord = functions.https.onCall(async (data, context) => {
+exports.keepMyCaseRecord = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const clientId = String((data && data.clientId) || "");
   const caseId = String((data && data.caseId) || "");
@@ -981,7 +989,7 @@ exports.keepMyCaseRecord = functions.https.onCall(async (data, context) => {
 
 /* Case Setup, "New MyCase cases": take a case off the list (terminated, not a client),
  * or put it back (undo). The sync keeps it off (caseFlags reads setupDismissed). */
-exports.dismissMyCaseCaseSetup = functions.https.onCall(async (data, context) => {
+exports.dismissMyCaseCaseSetup = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const caseId = String((data && data.caseId) || "");
   if (!/^\d+$/.test(caseId)) throw new functions.https.HttpsError("invalid-argument", "caseId required.");
@@ -999,7 +1007,7 @@ exports.dismissMyCaseCaseSetup = functions.https.onCall(async (data, context) =>
 });
 
 /* Case Setup, "Waiting for a plan": the fee was paid in one invoice, no plan needed. */
-exports.markMyCaseNoPlanNeeded = functions.https.onCall(async (data, context) => {
+exports.markMyCaseNoPlanNeeded = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const caseId = String((data && data.caseId) || "");
   if (!/^\d+$/.test(caseId)) {
@@ -1013,7 +1021,7 @@ exports.markMyCaseNoPlanNeeded = functions.https.onCall(async (data, context) =>
 });
 
 /* Case Setup: billing tags a MyCase case's invoices and enters the plan. */
-exports.setupMyCaseCase = functions.https.onCall(async (data, context) => {
+exports.setupMyCaseCase = functions.runWith(CASE_SETUP_WARM).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
   const caseId = String((data && data.caseId) || "");
   if (!/^\d+$/.test(caseId)) {
@@ -1036,7 +1044,7 @@ exports.setupMyCaseCase = functions.https.onCall(async (data, context) => {
 /* Existing clients in the rebuilt database: billing tags the case's invoices (and the
  * amount of any extra installment plan); the payment history is rebuilt from MyCase.
  * Refuses to run anywhere but the "mycase-rebuild" database. */
-exports.retagMyCaseClient = functions.https.onCall(async (data, context) => {
+exports.retagMyCaseClient = functions.runWith(CASE_SETUP_WARM).https.onCall(async (data, context) => {
   let email = await requireEditor(context);
   const caseId = String((data && data.caseId) || "");
   if (!/^\d+$/.test(caseId)) {

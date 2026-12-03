@@ -353,7 +353,9 @@ export default function FailedPayments() {
                   {r.clientId
                     ? <MuiLink component={RouterLink} to={`/client/${r.clientId}`} variant="body2" fontWeight={800} underline="hover">{r.name}</MuiLink>
                     : <MuiLink href={MYCASE_CASE + r.caseId} target="_blank" rel="noopener noreferrer" variant="body2" fontWeight={800} underline="hover">{r.name}</MuiLink>}
-                  <Typography variant="caption" color="text.secondary" display="block">{r.tries} {r.tries === 1 ? "try" : "tries"} · last {shortDate(r.last)}</Typography>
+                  <Typography variant="caption" color="text.secondary" display="block">
+                    {r.count > 1 ? `${r.count} refunds · ` : ""}{r.tries} {r.tries === 1 ? "try" : "tries"} · last {shortDate(r.last)}
+                  </Typography>
                 </Box>
                 <Typography variant="body2" fontWeight={800}>{money(r.amount)}</Typography>
               </Stack>

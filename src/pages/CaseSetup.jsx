@@ -141,7 +141,7 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
     setError("");
     try {
       const installmentIds = Object.keys(roles).filter((id) => roles[id] === "installment" && id !== primaryId);
-      const fn = httpsCallable(getFunctions(app), retag ? "retagMyCaseClient" : "setupMyCaseCase");
+      const fn = httpsCallable(getFunctions(app), retag ? "retagMyCaseClient" : "setupMyCaseCase", { timeout: 300000 });
       const { data } = await fn({
         caseId: kase.id,
         roles,
@@ -285,7 +285,7 @@ function NoPlanDialog({ kase, onClose, onDone }) {
     setSaving(true);
     setError("");
     try {
-      await httpsCallable(getFunctions(app), "markMyCaseNoPlanNeeded")({ caseId: kase.id });
+      await httpsCallable(getFunctions(app), "markMyCaseNoPlanNeeded", { timeout: 300000 })({ caseId: kase.id });
       onDone(kase);
     } catch (e) {
       console.error(e);
@@ -400,7 +400,7 @@ export default function CaseSetup() {
     setRemoving(c.id);
     setError("");
     try {
-      await httpsCallable(getFunctions(app), "dismissMyCaseCaseSetup")({ caseId: c.id, undo, reason });
+      await httpsCallable(getFunctions(app), "dismissMyCaseCaseSetup", { timeout: 300000 })({ caseId: c.id, undo, reason });
     } catch (e) {
       setError(`Could not ${undo ? "put back" : "remove"} ${c.name}: ${e.message}`);
     } finally {
