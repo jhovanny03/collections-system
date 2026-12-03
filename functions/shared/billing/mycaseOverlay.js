@@ -11,6 +11,12 @@
 
  const isHandEntered = (c) => !(c.invoiceRoles && Object.keys(c.invoiceRoles).length) && c.source !== "mycase"; exports.isHandEntered = isHandEntered;
 
+/** The MyCase case id in a case link (".../court_cases/46746504"), or null. */
+ function caseIdFromLink(link) {
+  const m = String(link || "").match(/court_cases\/(\d+)/);
+  return m ? m[1] : null;
+} exports.caseIdFromLink = caseIdFromLink;
+
  function caseIdOf(c) {
   if (c.mycaseCaseId) return String(c.mycaseCaseId);
   const m = String(c.myCaseLink || "").match(/court_cases\/(\d+)/);
