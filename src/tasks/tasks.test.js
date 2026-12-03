@@ -49,7 +49,8 @@ describe("links and items", () => {
     const c = caseItem("setup", { id: 55, name: "A (03-25) LOPEZ", clientNames: ["Ana Lopez"], caseNumber: "1234" });
     expect(c).toMatchObject({ kind: "setup", itemId: "55", title: "Ana Lopez", link: "/case-setup?tab=setup&q=1234" });
     expect(reviewItem({ id: "r1", mycaseClientName: "Bo", amount: 250, invoiceNumber: "77" }).subtitle).toBe("Invoice 77 · $250.00");
-    expect(dqItem("dq_ended", { id: "c1", name: "Cy", caseType: "U visa" }).subtitle).toBe("Plan ended, still owes · U visa");
+    expect(dqItem("dq_ended", { id: "c1", name: "Cy", caseType: "U visa" }).subtitle).toBe("U visa");
+    expect(reviewItem({ id: "r2", amount: -500 }).subtitle).toBe("−$500.00");
     expect(itemKey("setup", "55")).toBe("setup:55");
   });
 });

@@ -96,11 +96,11 @@ export function linkIssueItem(i) {
 export function reviewItem(it) {
   const title = it.mycaseClientName || `Case ${it.caseId || "?"}`;
   const amt = Number(it.amount || 0);
-  const sub = [it.invoiceNumber ? `Invoice ${it.invoiceNumber}` : "", amt ? `$${amt.toFixed(2)}` : "", it.paymentDate ? String(it.paymentDate).slice(0, 10) : ""].filter(Boolean).join(" · ");
+  const sub = [it.invoiceNumber ? `Invoice ${it.invoiceNumber}` : "", amt ? `${amt < 0 ? "−" : ""}$${Math.abs(amt).toFixed(2)}` : "", it.paymentDate ? String(it.paymentDate).slice(0, 10) : ""].filter(Boolean).join(" · ");
   return { kind: "review", itemId: String(it.id), title, subtitle: sub, link: linkFor("review", it.id, it.mycaseClientName || "") };
 }
 export function dqItem(kind, r) {
-  return { kind, itemId: String(r.id), title: r.name || "(no name)", subtitle: [KINDS[kind]?.label, r.caseType].filter(Boolean).join(" · "), link: linkFor(kind, r.id) };
+  return { kind, itemId: String(r.id), title: r.name || "(no name)", subtitle: [r.caseType, r.caseTitle].filter(Boolean).join(" · "), link: linkFor(kind, r.id) };
 }
 
 /* ------------------------------------ dates ------------------------------------ */

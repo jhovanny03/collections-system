@@ -4,7 +4,8 @@
 import React, { createContext, useEffect, useMemo, useState, useCallback } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { authService, isFirmEmail } from "../services/authService";
-import { auth, db } from "../firebase";
+import { auth, db, IS_LOCAL_DEMO } from "../firebase";
+import { demoSignIn } from "../dev/localDemo";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 import {
   BYPASS_EMAIL,
@@ -58,6 +59,17 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      // Local demo: sign in as the demo person by ourselves (no Google, emulator only).
+      if (IS_LOCAL_DEMO) {
+        try {
+          if (await demoSignIn(firebaseUser?.email || "")) return; // this runs again once signed in
+        } catch (e) {
+          console.error("Local demo sign-in failed. Are the emulators running and seeded (npm run demo:seed)?", e);
+          setUser(null);
+          setLoading(false);
+          return;
+        }
+      }
       try {
         if (!firebaseUser) {
           setActor(null);

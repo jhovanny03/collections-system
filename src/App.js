@@ -10,7 +10,8 @@ import {
 } from "react-router-dom";
 import { ThemeProvider, CssBaseline, Box, GlobalStyles, CircularProgress } from "@mui/material";
 import { doc, getDoc } from "firebase/firestore";
-import db from "./firebase";
+import db, { IS_LOCAL_DEMO } from "./firebase";
+import DemoBanner from "./dev/DemoBanner";
 import { createAppTheme } from "./theme/brand";
 import { ClientsProvider } from "./data/ClientsProvider";
 import { WorkQueueProvider } from "./data/WorkQueueProvider";
@@ -62,6 +63,7 @@ function App() {
               <Router>
                 <ThemeAndRoutes />
               </Router>
+              {IS_LOCAL_DEMO && <DemoBanner />}
             </TasksProvider>
           </WorkQueueProvider>
         </BookProvider>

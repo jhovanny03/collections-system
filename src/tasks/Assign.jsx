@@ -137,7 +137,8 @@ function AssignDialogHost({ a }) {
 
 /** Pick a person, an optional due date and note. Also unassigns. */
 export function AssignDialog({ items, members, openByKey, onClose, onDone }) {
-  const existing = items.map((it) => openByKey.get(itemKey(it.kind, it.itemId))).filter(Boolean);
+  // Read once when the dialog opens: the live list changes while saving.
+  const [existing] = useState(() => items.map((it) => openByKey.get(itemKey(it.kind, it.itemId))).filter(Boolean));
   const first = existing[0];
   const [uid, setUid] = useState(existing.length === items.length && first ? first.assigneeUid : "");
   const [dueDate, setDueDate] = useState(existing.length === 1 && items.length === 1 ? first.dueDate || "" : "");
