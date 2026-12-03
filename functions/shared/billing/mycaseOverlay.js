@@ -47,7 +47,7 @@
       source: "mycase",
       recordedBy: "MyCase",
       invoiceId: p.invoiceId || null,
-      ...(p.role === "initial" ? { kind: "initial" } : {}),
+      ...(p.role === "initial" || p.role === "full" ? { kind: "initial" } : {}),
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 } exports.mycasePaymentsOf = mycasePaymentsOf;

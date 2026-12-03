@@ -74,7 +74,8 @@ export function computeSinglePlanSnapshot(client, asOfDate = new Date()) {
   const isPaused = status === "paused";
   const isClosed = status === "closed";
 
-  const rawStart = client.firstInstallmentDate;
+  // Waiting for the U visa certification: the plan has not started (src/billing/ledger.js).
+  const rawStart = client.waitingCertification && client.waitingCertification.since ? null : client.firstInstallmentDate;
   const initialPayment = Number(client.initialPaymentAmount || 0);
   const initialPaymentDate = client.initialPaymentDate
     ? asDate(client.initialPaymentDate)

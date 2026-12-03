@@ -235,7 +235,8 @@ function classifyPayment(payment, clientsByCaseId) {
   }
   // A refund of a payment that was never counted (consultation fee, ...) changes nothing.
   if (role === "other") return { action: "ignore", reason: "other_invoice" };
-  const kind = role === "initial" ? "initial" : "installment";
+  // "full" (Pay in full): the whole fee at once, counted like the initial payment.
+  const kind = role === "initial" || role === "full" ? "initial" : "installment";
   if (isReversal(payment)) return { action: "reverse", client, kind };
   return { action: "import", client, kind };
 }

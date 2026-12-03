@@ -153,3 +153,18 @@ test("rebuildClient: removal defense tagged as a second plan counts toward its o
 test("rebuildClient refuses when no installment invoice is tagged", () => {
   assert.throws(() => rebuildClient({ client, roles: { 10: "initial" }, invoices, payments }), /No installment invoice/);
 });
+
+test("rebuildClient: an existing client retagged as Pay in full has no plan; its payment counts as the fee", () => {
+  const r = rebuildClient({
+    client, roles: { 10: "full", 20: "other", 30: "other", 40: "other" }, invoices,
+    payments: [pay({ id: "2", invoice_id: "10", amount: "1500.00", payment_date: "2026-01-03" })],
+  });
+  assert.equal(r.client.payInFull, true);
+  assert.deepEqual(r.client.plans, []);
+  assert.deepEqual(r.client.installmentSchedule, []);
+  assert.equal(r.client.firstInstallmentDate, null);
+  assert.equal(r.client.invoiceTotal, 1500);
+  assert.equal(r.client.initialPaymentAmount, 1500);
+  assert.equal(r.client.payments.length, 1);
+  assert.equal(r.client.payments[0].kind, "initial");
+});

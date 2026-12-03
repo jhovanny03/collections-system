@@ -53,16 +53,19 @@ export default function BillingOverview({ client }) {
 
   const initialPayment = parseFloat(client?.initialPaymentAmount || 0);
   const allPayments = client?.payments || [];
-  const rawStart = client.firstInstallmentDate;
+  // Waiting for the U visa certification: the plan has not started (src/billing/ledger.js).
+  const waitingCert = !!(client.waitingCertification && client.waitingCertification.since);
+  const rawStart = waitingCert ? null : client.firstInstallmentDate;
 
   // ✅ Collectible cap = what’s left to collect after the initial payment
   const collectibleCap = Math.max(0, invoiceEffective - initialPayment);
 
   const [error, setError] = React.useState(null);
   React.useEffect(() => {
-    if (!rawStart) setError("Missing first installment date.");
+    if (waitingCert) setError("Waiting for the U visa certification: the monthly plan starts once it is received.");
+    else if (!rawStart) setError("Missing first installment date.");
     else setError(null);
-  }, [rawStart]);
+  }, [rawStart, waitingCert]);
 
   // ---------- schedule + logic ----------
   const expectedAnchor = client.expectedAnchor

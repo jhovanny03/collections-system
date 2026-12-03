@@ -172,7 +172,7 @@ function installmentPaymentsOf(client) {
   for (const p of pays) {
     const role = roles[p.invoiceId];
     let amount = p.amount;
-    if (p.kind === "initial" || role === "initial" || role === "other") {
+    if (p.kind === "initial" || role === "initial" || role === "full" || role === "other") {
       if (role !== "other") initialLeft = Math.max(0, initialLeft - amount);
       continue;
     }
@@ -189,8 +189,8 @@ function installmentPaymentsOf(client) {
 /** Initial payment never paid or refunded (only knowable for clients rebuilt from MyCase). */
 function unpaidInitialOf(client) {
   const roles = client.invoiceRoles || {};
-  if (!Object.values(roles).includes("initial")) return 0;
-  const paid = (client.payments || []).filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial").reduce((s, p) => s + Number(p.amount || 0), 0);
+  if (!Object.values(roles).some((r) => r === "initial" || r === "full")) return 0;
+  const paid = (client.payments || []).filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial" || roles[String(p.invoiceId)] === "full").reduce((s, p) => s + Number(p.amount || 0), 0);
   return Math.max(0, Number(client.initialPaymentAmount || 0) - paid);
 }
 
@@ -241,6 +241,8 @@ function followUpForPlan(clientId, client, anchorDate, { detail = false } = {}) 
   const anchorForPlan = expectedAnchor || firstInstallmentDate;
 
   if (!anchorForPlan) return null;
+  // U visa clients waiting for the certification: the plan has not started (src/billing/ledger.js).
+  if (client.waitingCertification && client.waitingCertification.since) return null;
 
   // First due = 15 of anchor month
   const firstDueDate = new Date(
@@ -675,7 +677,9 @@ exports.checkPromisesCron = onSchedule(
     for (const d of open.docs) {
       const pr = d.data();
       const client = (await db.doc(`clients/${pr.clientId}`).get()).data();
-      const r = promiseOutcome(pr, client ? client.payments : [], today);
+      // Same payments as the app shows (hand-entered clients get their MyCase payments too).
+      const { withMyCasePayments } = require("./shared/billing/mycaseOverlay");
+      const r = promiseOutcome(pr, client ? (withMyCasePayments(client) || client).payments : [], today);
       if (!r) continue;
       await d.ref.update({ ...r, checkedAt: admin.firestore.FieldValue.serverTimestamp() });
       if (r.status === "kept") kept++;

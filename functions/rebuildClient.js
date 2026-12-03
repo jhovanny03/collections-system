@@ -58,23 +58,26 @@ function netReversals(payments) {
 
 /**
  * client:   the existing client doc (with id)
- * roles:    { invoiceId: "initial" | "installment" | "other" } (may be partial)
+ * roles:    { invoiceId: "initial" | "installment" | "full" | "other" } (may be partial);
+ *           "full" = Pay in full: the whole fee at once, counted like the initial payment
  * invoices: MyCase invoices of the case (mirror shape: id, number, total, status, ...)
  * payments: MyCase payment FEED rows of the case (id, amount, payment_date, status, invoice_id, ...)
  */
 function rebuildClient({ client, roles, invoices, payments, extraPlans = [], invoiceTotalAdjustment = 0, now = new Date() }) {
   const installments = invoices.filter((i) => roles[i.id] === "installment");
-  if (!installments.length) throw new Error("No installment invoice tagged; nothing to rebuild.");
+  const fullInvoices = invoices.filter((i) => roles[i.id] === "full");
+  if (!installments.length && !fullInvoices.length) throw new Error("No installment invoice tagged; nothing to rebuild.");
 
   // The client's existing plan settings belong to its first installment invoice. Any
   // further installment invoice (e.g. removal defense) is a separate plan whose amount
   // and start billing enter on the tagging screen (extraPlans).
   const sorted = installments.slice().sort((a, b) => String(a.invoiceDate || "").localeCompare(String(b.invoiceDate || "")));
   const primary = sorted[0];
-  const plans = [{
+  // Pay in full (no installment invoice): no monthly plan at all.
+  const plans = primary ? [{
     invoiceId: primary.id, invoiceNumber: primary.number || "", total: Number(primary.total || 0),
     monthlyAmount: currentMonthly(client), startDate: client.firstInstallmentDate || primary.dueDate || null,
-  }];
+  }] : [];
   for (const inv of sorted.slice(1)) {
     const p = extraPlans.find((x) => String(x.invoiceId) === String(inv.id)) || {};
     const monthly = Number(p.monthlyAmount);
@@ -94,6 +97,23 @@ function rebuildClient({ client, roles, invoices, payments, extraPlans = [], inv
       ? client.installmentSchedule
       : scheduleForPlan(plans[0]),
   };
+  if (!primary) {
+    // Pay in full: the fee (Pay in full + initial invoices) is owed once, like the initial
+    // payment; no installment is ever due.
+    const owed = invoices.filter((i) => roles[i.id] === "full" || roles[i.id] === "initial");
+    const dates = owed.map((i) => i.invoiceDate).filter(Boolean).sort();
+    current = {
+      ...current,
+      invoiceTotal: owed.reduce((s, i) => s + cents(i.total), 0) / 100,
+      initialPaymentAmount: owed.reduce((s, i) => s + cents(i.total), 0) / 100,
+      initialPaymentDate: dates[0] || client.initialPaymentDate || null,
+      firstInstallmentDate: null,
+      expectedAnchor: null,
+      installmentAmount: 0,
+      installmentSchedule: [],
+      payInFull: true,
+    };
+  }
 
   const stats = { imported: 0, reversedPairs: 0, held: 0, ignored: 0, review: 0 };
   const ledger = [], allocations = [], reviews = [];

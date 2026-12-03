@@ -15,7 +15,8 @@ const { fetchFeedPage, runImport, caseIdFromLink } = require("./mycasePayments")
 const { scheduleForPlan, cleanAdjustment } = require("./plans");
 
 const MYCASE_CASE_URL = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
-const ROLES = ["initial", "installment", "other"];
+// "full" = Pay in full: the client pays the whole fee at once (no monthly plan).
+const ROLES = ["initial", "installment", "full", "other"];
 const CONSULT_FEE_CENTS = 15000;
 
 const cents = (v) => Math.round(Number(v || 0) * 100);
@@ -138,7 +139,7 @@ function initialInvoiceOf(invoices, client = null) {
   const roles = (client && client.invoiceRoles) || {};
   if (Object.keys(roles).length) {
     // The initial payment can be split over several invoices: add them up.
-    const tagged = live.filter((i) => roles[String(i.id)] === "initial");
+    const tagged = live.filter((i) => roles[String(i.id)] === "initial" || roles[String(i.id)] === "full");
     if (!tagged.length) return null;
     if (tagged.length === 1) return tagged[0];
     const open = tagged.find((i) => cents(i.total) > cents(i.paid)) || tagged[0];
@@ -394,7 +395,10 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
     cleanRoles[inv.id] = role;
   }
   const installments = active.filter((i) => cleanRoles[i.id] === "installment");
-  if (!installments.length) throw new Error("Mark at least one invoice as the installment invoice.");
+  const fullInvoices = active.filter((i) => cleanRoles[i.id] === "full");
+  if (!installments.length && !fullInvoices.length) {
+    throw new Error("Mark at least one invoice as the installment invoice, or as Pay in full.");
+  }
 
   const cleanPlans = installments.map((inv) => {
     const p = (plans || []).find((x) => String(x.invoiceId) === inv.id) || {};
@@ -412,12 +416,35 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
   }).sort((a, b) => a.startDate.localeCompare(b.startDate));
   const primary = cleanPlans[0];
 
-  const initialInvoices = active.filter((i) => cleanRoles[i.id] === "initial");
+  // Pay in full counts like the initial payment: the client owes it once, not monthly.
+  const initialInvoices = active.filter((i) => cleanRoles[i.id] === "initial" || cleanRoles[i.id] === "full");
   const initialTotal = initialInvoices.reduce((s, i) => s + cents(i.total), 0) / 100;
   // Pages count a payment toward installments only when it is strictly after this date.
   const initialPaymentDate = initialDateFor(initialInvoices, payments);
 
   const iso = now.toISOString();
+  if (!primary) {
+    // Pay in full, no monthly plan: the whole fee is owed once (Initial payments page while
+    // unpaid); no installment is ever due.
+    return {
+      ...baseClientFields(caseDoc, caseTypeFromMyCase(caseDoc.practiceArea), iso),
+      invoiceTotal: initialTotal,
+      initialPaymentAmount: initialTotal,
+      initialPaymentDate,
+      firstInstallmentDate: null,
+      installmentAmount: 0,
+      installmentSchedule: [],
+      invoiceUpdatedAt: iso,
+      invoiceUpdatedBy: by || "Case Setup",
+      invoiceRoles: cleanRoles,
+      plans: [],
+      payInFull: true,
+      awaitingPlan: false,
+      source: "mycase",
+      setupBy: by || null,
+      setupAt: iso,
+    };
+  }
   return {
     ...baseClientFields(caseDoc, caseTypeFromMyCase(caseDoc.practiceArea), iso),
 

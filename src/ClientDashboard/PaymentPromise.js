@@ -1,6 +1,6 @@
 // src/ClientDashboard/PaymentPromise.js
 import React, { useState } from "react";
-import { doc, updateDoc, arrayUnion, addDoc, collection } from "firebase/firestore";
+import { doc, updateDoc, arrayUnion, addDoc, collection, getDocs, query, where } from "firebase/firestore";
 import { getActor } from "../auth/actor";
 import db from "../firebase";
 
@@ -74,6 +74,14 @@ export async function savePaymentPromise(clientId, promiseDate, amount, notes) {
     paymentPromise: updatedPromise,
     communicationLogs: arrayUnion(newLog),
   });
+  // A new promise while the last one is still open means the client changed the date: the
+  // last one is "rescheduled" (counted as moved, never as broken; src/billing/promises.js).
+  try {
+    const open = await getDocs(query(collection(db, "paymentPromises"), where("clientId", "==", clientId), where("status", "==", "open")));
+    await Promise.all(open.docs.map((d) => updateDoc(d.ref, { status: "rescheduled", movedTo: updatedPromise.date, rescheduledAt: updatedPromise.createdAt })));
+  } catch (e) {
+    console.warn("Could not mark the earlier promise as moved:", e.message);
+  }
   // Every promise is kept on record; a nightly job marks it kept or broken.
   try {
     await addDoc(collection(db, "paymentPromises"), {

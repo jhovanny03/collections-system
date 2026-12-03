@@ -387,3 +387,21 @@ test("runAll: every run is recorded (markRun), even when MyCase has nothing new"
   assert.equal(cursorSaves, 0); // nothing new, so the old "updatedAt" would not move
   assert.equal(marked, 1); // but the run itself is recorded
 });
+
+test("buildSetupClient: Pay in full (no installment invoice) = the whole fee owed once, no monthly plan", () => {
+  const full = [inv({ id: "50", number: "#50", total: 6000, paid: 6000, invoiceDate: "2026-01-02" }), inv({ id: "30", number: "#30", total: 150, paid: 150 })];
+  const doc = buildSetupClient({ caseDoc, invoices: full, roles: { 50: "full", 30: "other" }, by: "b@x.test", now: new Date("2026-03-01T12:00:00Z"), payments: [mpay({ invoiceId: "50", amount: 6000, date: "2026-01-03" })] });
+  assert.equal(doc.payInFull, true);
+  assert.deepEqual(doc.plans, []);
+  assert.equal(doc.firstInstallmentDate, null);
+  assert.deepEqual(doc.installmentSchedule, []);
+  assert.equal(doc.invoiceTotal, 6000);
+  assert.equal(doc.initialPaymentAmount, 6000);
+  assert.equal(doc.initialPaymentDate, "2026-01-03");
+  // A payment on the Pay in full invoice is counted like the initial payment.
+  const { classifyPayment } = require("./mycasePayments");
+  const m = new Map([["500", [{ id: "c", ...doc }]]]);
+  assert.equal(classifyPayment({ id: "p", case_id: "500", invoice_id: "50", amount: "6000.00", payment_date: "2026-01-03", status: "success", transaction_type: "PURCHASE" }, m).kind, "initial");
+  // Neither an installment nor a Pay in full invoice: still refused.
+  assert.throws(() => buildSetupClient({ caseDoc, invoices: full, roles: { 50: "initial", 30: "other" } }), /Pay in full/);
+});

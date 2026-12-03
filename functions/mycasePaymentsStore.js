@@ -782,7 +782,7 @@ async function tagReviewItem(db, reviewId, role, byEmail, plan, service = null) 
   if (clients.length !== 1) throw new Error("Could not find exactly one client for this case.");
   const client = clients[0];
   const roles = client.invoiceRoles || {};
-  const hasMain = Object.values(roles).some((r) => r === "initial" || r === "installment") || (client.plans || []).length > 0;
+  const hasMain = Object.values(roles).some((r) => r === "initial" || r === "installment" || r === "full") || (client.plans || []).length > 0;
   if (role !== "other" && hasMain && !service) {
     throw new Error("This client already has an initial payment or a plan. Choose which service this invoice is for (Main case, Removal defense, Derivative...).");
   }

@@ -19,6 +19,11 @@ var _dates = require('../utils/dates');
 const pad2 = (n) => String(n).padStart(2, "0");
 const ymOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
 
+/** A U visa client whose plan waits for the certification (set and cleared on the client page). */
+ function isWaitingCertification(c) {
+  return !!(c && c.waitingCertification && c.waitingCertification.since);
+} exports.isWaitingCertification = isWaitingCertification;
+
 function planBalance(c) {
   const base = Number(c.invoiceTotal || 0);
   const adj = (Array.isArray(c.invoiceAdjustments) ? c.invoiceAdjustments : []).reduce((s, a) => {
@@ -62,7 +67,7 @@ function amountFor(c, schedule, date) {
   for (const p of pays) {
     const role = roles[p.invoiceId];
     let amount = p.amount;
-    if (p.kind === "initial" || role === "initial" || role === "other") {
+    if (p.kind === "initial" || role === "initial" || role === "full" || role === "other") {
       initialLeft = Math.max(0, initialLeft - (role === "other" ? 0 : amount));
       continue;
     }
@@ -88,7 +93,9 @@ function amountFor(c, schedule, date) {
   const start = _dates.parseDate.call(void 0, startRaw);
   const pays = installmentPayments(c, cutoff);
   const paidTotal = pays.reduce((s, p) => s + p.amount, 0);
-  if (status === "closed" || !start || cap <= 0) return { months: [], balance: status === "closed" ? 0 : Math.max(0, cap - paidTotal), paidTotal, prepaid: 0 };
+  // A U visa client waiting for the certification (waitingCertification) has paid the
+  // initial payment; the monthly plan only starts once billing records the certification.
+  if (status === "closed" || !start || cap <= 0 || isWaitingCertification(c)) return { months: [], balance: status === "closed" ? 0 : Math.max(0, cap - paidTotal), paidTotal, prepaid: 0 };
 
   const schedule = (c.installmentSchedule || []).slice().sort((a, b) => (_dates.parseDate.call(void 0, a.start) || 0) - (_dates.parseDate.call(void 0, b.start) || 0));
   const skip = new Set((c.skipMonths || c.skippedMonths || []).map(String));
@@ -142,9 +149,9 @@ function amountFor(c, schedule, date) {
  */
  function unpaidInitial(c) {
   const roles = c.invoiceRoles || {};
-  if (!Object.values(roles).includes("initial")) return 0;
+  if (!Object.values(roles).some((r) => r === "initial" || r === "full")) return 0;
   const paid = (c.payments || [])
-    .filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial")
+    .filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial" || roles[String(p.invoiceId)] === "full")
     .reduce((s, p) => s + Number(p.amount || 0), 0);
   return Math.max(0, Number(c.initialPaymentAmount || 0) - paid);
 } exports.unpaidInitial = unpaidInitial;

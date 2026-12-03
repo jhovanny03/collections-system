@@ -28,6 +28,7 @@ import { PageHeader, Empty } from "../ui/kit";
 import { Ring } from "../Dashboard/homeCharts";
 import PromiseCalendar, { dotColor, ymd } from "./promises/PromiseCalendar";
 import PromisePanel, { GRACE_DAYS, STATUS } from "./promises/PromisePanel";
+import { promiseRecord } from "../billing/promises";
 import { promiseStatus } from "./promises/promiseStatus";
 
 const DAY = 864e5;
@@ -142,6 +143,22 @@ export default function PromisedPayments() {
     for (const list of m.values()) list.sort((a, b) => b.date - a.date);
     return m;
   }, [history]);
+
+  // Each client's promise record (kept / moved / broken, src/billing/promises.js), from the
+  // promises saved since Nov 19, 2026; the client page also reads older call-log notes.
+  const promiseRecById = useMemo(() => {
+    const byClient = new Map();
+    for (const h of history || []) {
+      if (!byClient.has(h.clientId)) byClient.set(h.clientId, []);
+      byClient.get(h.clientId).push(h);
+    }
+    const m = new Map();
+    for (const [id, list] of byClient) {
+      const c = rowById.get(id);
+      if (c) m.set(id, promiseRecord({}, list, c.promisePayments || c.payments || [], today));
+    }
+    return m;
+  }, [history, rowById, today]);
 
   const monthStart = useMemo(() => new Date(today.getFullYear(), today.getMonth(), 1), [today]);
   const groups = useMemo(() => {
@@ -366,6 +383,9 @@ export default function PromisedPayments() {
                         <Typography variant="body2" fontWeight={800} noWrap>{p.name}</Typography>
                         <Typography variant="caption" color="text.secondary" noWrap component="div">
                           <Box component="span" sx={{ color: dotColor(theme, p.status), fontWeight: 800 }}>● {st.label}</Box> · {relative(p.date, today)}{p.current ? "" : " · earlier"}
+                          {promiseRecById.get(p.id)?.tone === "error" && (
+                            <Box component="span" sx={{ color: "error.main", fontWeight: 800 }}> · {promiseRecById.get(p.id).label}</Box>
+                          )}
                         </Typography>
                       </Box>
                       <Box sx={{ textAlign: "right" }}>
@@ -387,7 +407,7 @@ export default function PromisedPayments() {
           </Card>
 
           {/* The selected promise */}
-          <PromisePanel p={selected} record={selected ? recordById.get(selected.id) : []} today={today} editor={editor} onSaved={onSaved} notify={setToast} />
+          <PromisePanel p={selected} record={selected ? recordById.get(selected.id) : []} promiseRec={selected ? promiseRecById.get(selected.id) : null} today={today} editor={editor} onSaved={onSaved} notify={setToast} />
         </Box>
       )}
 

@@ -21,6 +21,7 @@ import { FONT_HEADING } from "../../theme/brand";
 import { growX } from "../../Dashboard/homeCharts";
 import { initials } from "../../Clients/ClientPanel";
 import { savePaymentPromise } from "../../ClientDashboard/PaymentPromise";
+import { PromiseRecordView } from "../../ClientDashboard/PromiseRecord";
 import { updateClientCommunication } from "../../ClientFollowUps/followUps.service";
 import { ymd } from "./PromiseCalendar";
 
@@ -58,7 +59,7 @@ function Box2({ children, sx }) {
  * p: { id, name, caseType, date, amount, notes, by, made, status, paid, owed, myCaseLink, phone, current }
  * record: earlier promises of this client [{ date, amount, status: kept|broken|open, paidAmount }]
  */
-export default function PromisePanel({ p, record, today, editor, onSaved, notify }) {
+export default function PromisePanel({ p, record, promiseRec, today, editor, onSaved, notify }) {
   const theme = useTheme();
   const [mode, setMode] = useState(null); // null | "newdate"
   const [nd, setNd] = useState({ date: "", amount: "", notes: "" });
@@ -172,7 +173,9 @@ export default function PromisePanel({ p, record, today, editor, onSaved, notify
           </Box>
           <Typography variant="caption" color="text.secondary" fontWeight={700}>{Math.round(share * 100)}% of the promise · counts until {shortDate(countsUntil)}</Typography>
           <Typography variant="caption" fontWeight={800} color="text.secondary" component="div" sx={{ mt: 2 }}>Track record</Typography>
-          {decided.length === 0 ? (
+          {promiseRec && promiseRec.summary.made ? (
+            <Box sx={{ mt: 0.75 }}><PromiseRecordView rec={promiseRec} /></Box>
+          ) : decided.length === 0 ? (
             <Typography variant="body2" color="text.secondary">No earlier promises on record.</Typography>
           ) : (
             <>

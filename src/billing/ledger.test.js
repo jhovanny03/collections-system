@@ -101,3 +101,18 @@ describe("plan projection", () => {
     expect(planProjection({ ...base, status: "paused", payments: [] }, nov20).monthsLeft).toBe(0);
   });
 });
+
+describe("U visa: waiting for the certification", () => {
+  const base = {
+    status: "active", invoiceTotal: 6000, initialPaymentAmount: 1500, initialPaymentDate: "2026-01-03", firstInstallmentDate: "2026-02-15",
+    installmentSchedule: [{ amount: 500, start: "2026-02-01", end: "2030-01-01" }], payments: [{ amount: 1500, date: "2026-01-03", kind: "initial" }],
+  };
+  test("nothing is due while waiting; the balance is still there", () => {
+    const waiting = clientPosition({ ...base, waitingCertification: { since: "2026-01-10", by: "Arleen" } }, new Date(2026, 5, 20));
+    expect(waiting.owedNow).toBe(0);
+    expect(waiting.monthsBehind).toBe(0);
+    expect(waiting.balance).toBe(4500);
+    const notWaiting = clientPosition(base, new Date(2026, 5, 20));
+    expect(notWaiting.owedNow).toBe(2500); // Feb-Jun, 5 x $500
+  });
+});

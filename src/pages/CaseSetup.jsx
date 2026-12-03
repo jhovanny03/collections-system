@@ -17,6 +17,7 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import db, { app } from "../firebase";
 import AdjustmentRows from "../billing/AdjustmentRows";
 import LinkProblems from "./LinkProblems";
+import { Link as RouterLink } from "react-router-dom";
 import { caseTypeFromMyCase } from "../billing/caseTypes";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
@@ -68,7 +69,8 @@ const GROUPS = [
   ["all", "All", ""],
 ];
 
-const ROLE_LABEL = { initial: "Initial payment", installment: "Installment (monthly plan)", other: "Other (not counted)" };
+// "full": the client pays the whole fee at once; no monthly plan (counted like the initial payment).
+const ROLE_LABEL = { initial: "Initial payment", installment: "Installment (monthly plan)", full: "Pay in full (no monthly plan)", other: "Other (not counted)" };
 // Which service an invoice pays for. An additional service (removal defense, derivative...)
 // is billed as its own initial invoice + monthly invoice, and becomes a plan of its own.
 const SERVICES = ["Main case", "Removal defense", "Derivative", "Other additional service"];
@@ -185,7 +187,7 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
       <DialogContent dividers>
         <Typography variant="body2" sx={{ mb: 2 }}>
           Choose what each invoice is. Only <b>installment</b> invoices count toward the monthly plan and
-          past-due status.{" "}
+          past-due status. A client paying the whole fee at once: tag it <b>Pay in full</b> (no monthly plan).{" "}
           {fix
             ? "Admin fix: change what each invoice is and which service it is for. Saving rebuilds this client's plans and payment history from MyCase with these tags."
             : retag
@@ -220,7 +222,7 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
                     <MenuItem value="" disabled>Choose type…</MenuItem>
                     {Object.entries(ROLE_LABEL).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
                   </Select>
-                  {(roles[inv.id] === "initial" || roles[inv.id] === "installment") && (
+                  {(roles[inv.id] === "initial" || roles[inv.id] === "installment" || roles[inv.id] === "full") && (
                     <Select size="small" value={services[inv.id] || "Main case"} sx={{ minWidth: 190 }}
                       onChange={(e) => setServices((x) => ({ ...x, [inv.id]: e.target.value }))}>
                       {SERVICES.map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
@@ -324,7 +326,40 @@ function NoPlanDialog({ kase, onClose, onDone }) {
   );
 }
 
-// The four jobs, one tab each (most urgent first), with what each one is.
+// U visa clients waiting for the certification (src/ClientDashboard/CertificationControl.jsx).
+function WaitingCertification({ search }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => onSnapshot(
+    query(collection(db, "clients"), where("waitingCertification.since", ">", "")),
+    (s) => setRows(s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.waitingCertification.since).localeCompare(String(b.waitingCertification.since)))),
+    () => setRows([])
+  ), []);
+  if (!rows) return <LinearProgress />;
+  const q = String(search || "").trim().toLowerCase();
+  const list = rows.filter((c) => !q || `${c.firstName} ${c.lastName} ${c.caseTitle || ""}`.toLowerCase().includes(q));
+  if (!list.length) return <Alert severity="info">No client is waiting for a U visa certification.</Alert>;
+  return (
+    <Stack spacing={1}>
+      {list.map((c) => (
+        <Card key={c.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
+          <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
+            <Box sx={{ minWidth: 0 }}>
+              <Link component={RouterLink} to={`/client/${c.id}`} fontWeight={800} underline="hover">{`${c.firstName || ""} ${c.lastName || ""}`.trim()}</Link>
+              <Typography variant="body2" color="text.secondary" noWrap>{c.caseType || "—"} · {c.caseTitle || ""}</Typography>
+            </Box>
+            <Stack direction="row" spacing={2} alignItems="center">
+              <Typography variant="body2">Waiting since <b>{c.waitingCertification.since}</b> ({daysSince(c.waitingCertification.since)} days)</Typography>
+              <Typography variant="body2">Initial <b>{money(c.initialPaymentAmount)}</b></Typography>
+              <Button size="small" variant="outlined" component={RouterLink} to={`/client/${c.id}`}>Open client</Button>
+            </Stack>
+          </Stack>
+        </Card>
+      ))}
+    </Stack>
+  );
+}
+
+// The jobs, one tab each (most urgent first), with what each one is.
 const JOBS = [
   { key: "plan", label: "Welcome calls and plans", color: "error",
     what: ["Already in Collections — needs its monthly plan", "Intake created the initial-payment invoice in MyCase, so the client was added to Collections automatically. Billing makes the welcome call within 7 days of that invoice and, once the installment invoice is in MyCase, adds the monthly plan here."] },
@@ -332,6 +367,8 @@ const JOBS = [
     what: ["Not in Collections yet — needs to be set up", "Open MyCase cases that nobody has brought into Collections: cases with an unpaid balance, and new intake cases that paid their initial but have no monthly-plan invoice yet (marked \"Initial paid · no plan invoice yet\"; until they are set up, their payments don't count anywhere). Tag their invoices to create the client (its MyCase payments come in on their own), or mark it \"Not a client\" if it was terminated or never signed."] },
   { key: "retag", label: "Existing clients to tag", color: "warning",
     what: ["In Collections — invoices the sync couldn't identify", "Clients already in Collections whose MyCase invoices don't match their plan (for example a removal-defense invoice, or amounts that differ). Until tagged, their hand-entered payments are kept and nothing is guessed."] },
+  { key: "cert", label: "Waiting for certification", color: "info",
+    what: ["U visa clients — the plan starts after the certification", "They paid the initial payment; the monthly plan starts once the firm receives the U visa certification (the mail team lets billing know). Nothing is due meanwhile. When it arrives, open the client and press \"Certification received\"."] },
   { key: "links", label: "Link problems", color: "secondary",
     what: ["A Collections record and a MyCase case that may be the same", "Records in Collections that aren't linked to a MyCase case, or two records on the same case. Compare them side by side, then link them, pick another suggested case, or keep one record."] },
 ];
@@ -416,12 +453,13 @@ export default function CaseSetup() {
       count(query(collection(db, "mycaseCases"), where("needsSetup", "==", true))),
       count(query(collection(db, "mycaseCases"), where("needsTagging", "==", true))),
       count(collection(db, "mycaseLinkIssues")),
-    ]).then(([plan, setup, retag, links]) => setCounts({ plan, setup, retag, links }));
+      count(query(collection(db, "clients"), where("waitingCertification.since", ">", ""))),
+    ]).then(([plan, setup, retag, links, cert]) => setCounts({ plan, setup, retag, links, cert }));
   }, [done]);
 
   useEffect(() => {
     setCases(null);
-    if (tab === "links") return undefined; // its own list (LinkProblems)
+    if (tab === "links" || tab === "cert") return undefined; // their own lists
     const field = { setup: "needsSetup", plan: "needsPlan", retag: "needsTagging" }[tab];
     // "Removed": new cases billing took off the list (terminated, not a client).
     const q = tab === "setup" && showRemoved
@@ -531,7 +569,7 @@ export default function CaseSetup() {
             </Box>
           </Stack>
 
-          {tab === "links" ? <LinkProblems search={search} /> : <>
+          {tab === "cert" ? <WaitingCertification search={search} /> : tab === "links" ? <LinkProblems search={search} /> : <>
           {done && (
             <Alert severity="success" sx={{ mb: 2 }} onClose={() => setDone(null)}>
               {done.mode === "noplan" ? `${done.name} is marked paid in full; no installment plan needed.` : <>

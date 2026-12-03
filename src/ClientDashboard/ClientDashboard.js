@@ -26,6 +26,8 @@ import PaymentPromise from "./PaymentPromise";
 import InstallmentSettings from "./InstallmentSettings";
 import InvoiceAdjustments from "./InvoiceAdjustments";
 import ClientActions from "./ClientActions";
+import CertificationControl from "./CertificationControl";
+import PromiseRecordCard from "./PromiseRecord";
 import LetterDrafter from "./LetterDrafter";
 import CaseOnHoldToggle from "./CaseOnHoldToggle";
 import { SetupDialog } from "../pages/CaseSetup";
@@ -117,6 +119,7 @@ function ClientDashboard() {
               <Typography variant="h4">{name}</Typography>
               {/* Pause / Skip months / Close, right next to the name */}
               {editor && <ClientActions client={client} setClient={setClient} compact />}
+              {editor && <CertificationControl client={client} setClient={setClient} />}
             </Stack>
             {client.caseTitle && (
               <Typography color="text.secondary" sx={{ mt: 0.5 }}>
@@ -129,6 +132,8 @@ function ClientDashboard() {
               {(client.skipMonths || []).length > 0 && <Chip size="small" variant="outlined" color="warning" label={`Skipped: ${client.skipMonths.length} month${client.skipMonths.length === 1 ? "" : "s"}`} />}
               {client.paymentHold?.active && <Chip size="small" label="On hold" color="warning" />}
               {client.awaitingPlan && <Chip size="small" label="Waiting for a plan" color="info" />}
+              {client.waitingCertification?.since && <Chip size="small" label={`Waiting for U visa certification since ${client.waitingCertification.since}`} color="info" />}
+              {client.payInFull && <Chip size="small" label="Pay in full" color="success" variant="outlined" />}
               {row?.planEnded && <Chip size="small" label="Plan ended, still owes" color="error" />}
               {row?.needsContact && <Chip size="small" label={row.lastContact ? "No contact in 30+ days" : "Never contacted"} color="error" variant="outlined" />}
               {client.callStats?.missedCallback && <Chip size="small" label="Called us, missed: call back" color="secondary" />}
@@ -239,6 +244,7 @@ function ClientDashboard() {
         <>
           {/* The current promise (to edit or remove). New promises are added from the note box. */}
           {editor && client.paymentPromise?.amount ? <PaymentPromise client={client} setClient={setClient} /> : null}
+          <PromiseRecordCard client={client} />
           <CommunicationLog client={client} setClient={setClient} />
         </>
       )}
