@@ -4,7 +4,7 @@
 // computed with the prepared figures). Titles a rule cannot settle can be read by Claude,
 // with the client's name taken out; the page shows exactly what will be sent first.
 // Nothing changes on a client until a person clicks Close or Not now.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link as MuiLink, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TablePagination, TableRow, TextField, Typography,
@@ -17,6 +17,8 @@ import { getActor } from "../../auth/actor";
 import { money } from "../../billing/portfolio";
 import { REFUND_LIMIT } from "../../billing/closeCheck";
 import { Section, Empty } from "../../ui/kit";
+import { AssignBar, AssignCheck, AssigneeChip, useFocusRow } from "../../tasks/Assign";
+import { dqItem } from "../../tasks/tasks";
 
 export const GROUPS = {
   termination: { label: "Possible termination", tone: "error", help: `The title says termination in process, MyCase shows more than $${REFUND_LIMIT.toLocaleString()} refunded, the notes mention termination, a refund or another lawyer, or Claude read the title as a termination. Confirm with the case team, then close the client here once the termination is done.` },
@@ -26,7 +28,7 @@ export const GROUPS = {
 };
 const callTitles = (data) => httpsCallable(getFunctions(app), "checkCaseTitles", { timeout: 300000 })(data).then((r) => r.data);
 
-export default function CloseCheckTab({ rows, editor }) {
+export default function CloseCheckTab({ rows, editor, assign = null, focus = "" }) {
   const [group, setGroup] = useState("termination");
   const [showDismissed, setShowDismissed] = useState(false);
   const [done, setDone] = useState({}); // id -> "closed" | "dismissed"
@@ -49,6 +51,17 @@ export default function CloseCheckTab({ rows, editor }) {
   const dismissed = flagged.filter((r) => r.closeCheck.dismissed);
   const list = showDismissed ? dismissed : byGroup[group];
   const shown = list.slice(page * perPage, page * perPage + perPage);
+  // Opened from My tasks (?focus=<client id>): show that client's group and page, once.
+  const focusRow = useFocusRow(focus);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focus || focused.current) return;
+    const r = live.find((x) => String(x.id) === focus);
+    if (!r) return;
+    focused.current = true;
+    setGroup(r.closeCheck.group);
+    setPage(Math.floor(byGroup[r.closeCheck.group].indexOf(r) / perPage));
+  }, [focus, live, byGroup, perPage]);
   const pick = (g) => {
     setGroup(g);
     setShowDismissed(false);
@@ -139,6 +152,7 @@ export default function CloseCheckTab({ rows, editor }) {
         <Empty title="No one here" />
       ) : (
         <>
+          {assign && !showDismissed && <AssignBar a={assign} items={shown.map((r) => dqItem("dq_closing", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           <TableContainer sx={{ mt: 1 }}>
             <Table size="small">
               <TableHead>
@@ -155,9 +169,11 @@ export default function CloseCheckTab({ rows, editor }) {
                   const cc = r.closeCheck;
                   const d = done[r.id];
                   return (
-                    <TableRow key={r.id} hover sx={{ opacity: d ? 0.5 : 1, verticalAlign: "top" }}>
+                    <TableRow key={r.id} hover sx={{ opacity: d ? 0.5 : 1, verticalAlign: "top" }} {...focusRow(r.id)}>
                       <TableCell sx={{ maxWidth: 360 }}>
+                        {assign && !showDismissed && <AssignCheck a={assign} item={dqItem("dq_closing", r)} sx={{ mr: 0.5 }} />}
                         <MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>
+                        {assign && <AssigneeChip a={assign} kind="dq_closing" id={String(r.id)} sx={{ ml: 1 }} />}
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ wordBreak: "break-word" }}>{cc.title || "No MyCase title"}</Typography>
                       </TableCell>
                       <TableCell sx={{ minWidth: 280 }}>

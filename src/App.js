@@ -15,6 +15,8 @@ import { createAppTheme } from "./theme/brand";
 import { ClientsProvider } from "./data/ClientsProvider";
 import { WorkQueueProvider } from "./data/WorkQueueProvider";
 import { BookProvider } from "./data/BookProvider";
+import { TasksProvider } from "./tasks/TasksProvider";
+import MyTasks from "./tasks/MyTasks";
 
 import Layout from "./Layout/Layout";
 
@@ -56,9 +58,11 @@ function App() {
       <ClientsProvider>
         <BookProvider>
           <WorkQueueProvider>
-            <Router>
-              <ThemeAndRoutes />
-            </Router>
+            <TasksProvider>
+              <Router>
+                <ThemeAndRoutes />
+              </Router>
+            </TasksProvider>
           </WorkQueueProvider>
         </BookProvider>
       </ClientsProvider>
@@ -235,6 +239,14 @@ function ThemeAndRoutes() {
                           element={
                             <EditorRoute>
                               <DataQuality />
+                            </EditorRoute>
+                          }
+                        />
+                        <Route
+                          path="/my-tasks"
+                          element={
+                            <EditorRoute>
+                              <MyTasks />
                             </EditorRoute>
                           }
                         />

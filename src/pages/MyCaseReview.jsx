@@ -10,7 +10,9 @@ import {
 import { alpha, useTheme } from "@mui/material/styles";
 import SearchRounded from "@mui/icons-material/SearchRounded";
 import OpenInNewRounded from "@mui/icons-material/OpenInNewRounded";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { useAssign, AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
+import { reviewItem } from "../tasks/tasks";
 import { PageHeader } from "../ui/kit";
 import { FONT_HEADING } from "../theme/brand";
 import { collection, doc, getDoc, getDocs, onSnapshot, query, where } from "firebase/firestore";
@@ -372,8 +374,11 @@ export default function MyCaseReview() {
   const [busy, setBusy] = useState({});
   const [notes, setNotes] = useState({});
   const [filter, setFilter] = useState(null); // a GROUPS key
-  const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState(null);
+  // Links from My tasks: ?item=<review id>&q=<client name>
+  const [params] = useSearchParams();
+  const assign = useAssign();
+  const [search, setSearch] = useState(() => params.get("q") || "");
+  const [selectedId, setSelectedId] = useState(() => params.get("item") || null);
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(25);
   const [toast, setToast] = useState(null);
@@ -505,6 +510,9 @@ export default function MyCaseReview() {
                 </Stack>
               )}
               {items === null && <LinearProgress />}
+              {items && list.length > 0 && assign.lead && (
+                <Box sx={{ px: 1, pt: 1 }}><AssignBar a={assign} items={pageList.map(reviewItem)} sx={{ mb: 1 }} /></Box>
+              )}
               {items && list.length === 0 && (
                 <Typography color="text.secondary" sx={{ p: 4, textAlign: "center" }}>{search || filter ? "Nothing matches." : "Nothing to review. Every MyCase payment is accounted for."}</Typography>
               )}
@@ -520,13 +528,17 @@ export default function MyCaseReview() {
                         bgcolor: on ? alpha(theme.palette.primary.main, 0.08) : "transparent", "&:hover": { bgcolor: on ? alpha(theme.palette.primary.main, 0.1) : alpha(theme.palette.primary.main, 0.03) },
                         "&::before": on ? { content: '""', position: "absolute", left: 0, top: 8, bottom: 8, width: 3, borderRadius: 3, bgcolor: "primary.main" } : undefined,
                       }}>
-                      <Typography variant="body2" fontWeight={800} noWrap>{it.mycaseClientName || `Case ${it.caseId || "?"}`}</Typography>
+                      <Stack direction="row" alignItems="center" spacing={0.25} sx={{ minWidth: 0 }}>
+                        <AssignCheck a={assign} item={reviewItem(it)} sx={{ ml: -0.75 }} />
+                        <Typography variant="body2" fontWeight={800} noWrap>{it.mycaseClientName || `Case ${it.caseId || "?"}`}</Typography>
+                      </Stack>
                       <Typography sx={{ font: `700 15px ${FONT_HEADING}`, textAlign: "right", color: it.amount < 0 ? "error.main" : "text.primary" }}>{signed(it.amount)}</Typography>
                       <Typography variant="caption" color="text.secondary" noWrap component="div">
                         <Box component="span" sx={{ color: c, fontWeight: 800 }}>● {g.label}</Box> · {day(it.paymentDate)}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ textAlign: "right" }}>{it.invoiceNumber || (it.invoiceId ? `#${it.invoiceId}` : "")}</Typography>
                       {notes[it.id] && <Typography variant="caption" color="warning.main" fontWeight={800} sx={{ gridColumn: "1 / 3" }}>{notes[it.id]}</Typography>}
+                      {assign.taskOf("review", String(it.id)) && <Box sx={{ gridColumn: "1 / 3" }}><AssigneeChip a={assign} kind="review" id={String(it.id)} /></Box>}
                     </Box>
                   );
                 })}

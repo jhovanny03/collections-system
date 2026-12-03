@@ -17,7 +17,9 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import db, { app } from "../firebase";
 import AdjustmentRows from "../billing/AdjustmentRows";
 import LinkProblems from "./LinkProblems";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
+import { useAssign, AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
+import { caseItem, certItem } from "../tasks/tasks";
 import { caseTypeFromMyCase } from "../billing/caseTypes";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
@@ -357,7 +359,7 @@ function NoPlanDialog({ kase, onClose, onDone }) {
 }
 
 // U visa clients waiting for the certification (src/ClientDashboard/CertificationControl.jsx).
-function WaitingCertification({ search }) {
+function WaitingCertification({ search, assign: a }) {
   const [rows, setRows] = useState(null);
   useEffect(() => onSnapshot(
     query(collection(db, "clients"), where("waitingCertification.since", ">", "")),
@@ -370,11 +372,14 @@ function WaitingCertification({ search }) {
   if (!list.length) return <Alert severity="info">No client is waiting for a U visa certification.</Alert>;
   return (
     <Stack spacing={1}>
+      <AssignBar a={a} items={list.map(certItem)} sx={{ mb: 0.5 }} />
       {list.map((c) => (
         <Card key={c.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
           <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
             <Box sx={{ minWidth: 0 }}>
+              <AssignCheck a={a} item={certItem(c)} sx={{ mr: 0.5 }} />
               <Link component={RouterLink} to={`/client/${c.id}`} fontWeight={800} underline="hover">{`${c.firstName || ""} ${c.lastName || ""}`.trim()}</Link>
+              <AssigneeChip a={a} kind="cert" id={String(c.id)} sx={{ ml: 1 }} />
               <Typography variant="body2" color="text.secondary" noWrap>{c.caseType || "—"} · {c.caseTitle || ""}</Typography>
             </Box>
             <Stack direction="row" spacing={2} alignItems="center">
@@ -429,9 +434,12 @@ function Steps({ current }) {
 
 export default function CaseSetup() {
   const theme = useTheme();
+  // Links from My tasks: ?tab=plan&q=<case number or name>
+  const [params] = useSearchParams();
+  const assign = useAssign();
   const [cases, setCases] = useState(null);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => params.get("q") || "");
   const [page, setPage] = useState(0);
   const [perPage, setPerPage] = useState(25);
   // The job tabs stay under the app's top bar while scrolling: measure its height.
@@ -452,8 +460,8 @@ export default function CaseSetup() {
   // "plan": clients created from intake, waiting for their monthly plan. "setup": new MyCase
   // cases. "retag": existing clients whose invoices need billing's tags. "links": records not
   // matched to exactly one case.
-  const [tab, setTab] = useState("plan");
-  const [group, setGroup] = useState("client");
+  const [tab, setTab] = useState(() => (JOBS.some((j) => j.key === params.get("tab")) ? params.get("tab") : "plan"));
+  const [group, setGroup] = useState(() => (params.get("q") ? "all" : "client"));
   const [showRemoved, setShowRemoved] = useState(false);
   const [removing, setRemoving] = useState(null);
 
@@ -532,7 +540,7 @@ export default function CaseSetup() {
   const total = useMemo(() => filtered.reduce((s, c) => s + (c.openBalance || 0), 0), [filtered]);
   const job = JOBS.find((j) => j.key === tab);
   const jc = theme.palette[job.color].main;
-  const pickTab = (v) => { setTab(v); setSearch(""); setPage(0); setShowRemoved(false); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  const pickTab = (v) => { setTab(v); setSearch(""); setPage(0); setShowRemoved(false); assign.clear(); window.scrollTo({ top: 0, behavior: "smooth" }); };
 
   const welcome = (c) => {
     // Welcome call: due 7 days after intake's initial-payment invoice.
@@ -599,7 +607,7 @@ export default function CaseSetup() {
             </Box>
           </Stack>
 
-          {tab === "cert" ? <WaitingCertification search={search} /> : tab === "links" ? <LinkProblems search={search} /> : <>
+          {tab === "cert" ? <WaitingCertification search={search} assign={assign} /> : tab === "links" ? <LinkProblems search={search} assign={assign} focus={params.get("item") || ""} /> : <>
           {done && (
             <Alert severity="success" sx={{ mb: 2 }} onClose={() => setDone(null)}>
               {done.mode === "noplan" ? `${done.name} is marked paid in full; no installment plan needed.` : <>
@@ -638,6 +646,9 @@ export default function CaseSetup() {
                 : "No clients waiting for tags."}
             </Alert>
           )}
+          {cases && filtered.length > 0 && !showRemoved && (
+            <AssignBar a={assign} items={filtered.slice(page * perPage, page * perPage + perPage).map((c) => caseItem(tab, c))} />
+          )}
           {cases && filtered.length > 0 && (
             <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 1 }}>
               {filtered.length.toLocaleString()} case{filtered.length === 1 ? "" : "s"} · {money(total)} unpaid
@@ -651,7 +662,11 @@ export default function CaseSetup() {
             return (
               <Card key={c.id} sx={{ display: "grid", gridTemplateColumns: "4px minmax(0, 1fr) auto", gap: 2, mb: 1, pr: 2, py: 1.75, alignItems: "center", "&::before": { content: '""', alignSelf: "stretch", borderRadius: "0 4px 4px 0", bgcolor: barColor } }}>
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography fontWeight={800}>{(c.clientNames || []).join(", ") || c.name || "(no name)"}</Typography>
+                  <Stack direction="row" alignItems="center" spacing={0.5} useFlexGap flexWrap="wrap">
+                    {!showRemoved && <AssignCheck a={assign} item={caseItem(tab, c)} />}
+                    <Typography fontWeight={800}>{(c.clientNames || []).join(", ") || c.name || "(no name)"}</Typography>
+                    {!showRemoved && <AssigneeChip a={assign} kind={tab} id={String(c.id)} sx={{ ml: 0.5 }} />}
+                  </Stack>
                   <Typography variant="caption" color="text.secondary" noWrap component="div" title={c.name}>
                     {c.name} · <Link href={MYCASE + c.id} target="_blank" rel="noopener noreferrer">{c.caseNumber ? `#${c.caseNumber}` : `Case ${c.id}`}</Link>
                   </Typography>

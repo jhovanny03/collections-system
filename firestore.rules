@@ -4,7 +4,7 @@ rules_version = '2';
 // Who can do what (roles as in src/auth/permissions.js, lowest to highest):
 //   basic (Viewer)       read everything; change only their own name / phone / photo
 //   editor (Billing)     + write clients, payments, follow-ups, promises, Case Setup data
-//   lead (Team lead)     same as editor here
+//   lead (Team lead)     same as editor, + assign tasks to the billing team (tasks)
 //   admin, master        + manage users (roles, disabling); only master can make a master
 // Only signed-in @rahmanlawpllc.com Google accounts get in, and a disabled account gets
 // nothing (except the owner, who can never be locked out). Nobody can raise their own role.
@@ -45,6 +45,9 @@ service cloud.firestore {
     function editor() {
       return active() && role() in ['editor', 'lead', 'admin', 'master'];
     }
+    function lead() {
+      return active() && role() in ['lead', 'admin', 'master'];
+    }
     function admin() {
       return active() && role() in ['admin', 'master'];
     }
@@ -79,16 +82,40 @@ service cloud.firestore {
       allow delete: if admin() && (resource.data.get('role', 'basic') != 'master' || master());
     }
 
+    /* ---------------------------------- tasks ---------------------------------- */
+    // Work a team lead assigns from Case Setup, MyCase Review and Data quality
+    // (src/tasks/). Leads and up see, create, reassign and remove every task. The person a
+    // task is assigned to (billing team and up) sees it and can only mark it done or
+    // reopen it; nobody else on the billing team sees it.
+    match /tasks/{taskId} {
+      allow read: if lead()
+        || (editor() && resource.data.assigneeUid == request.auth.uid);
+
+      allow create: if lead()
+        && request.resource.data.assignedByUid == request.auth.uid
+        && request.resource.data.assigneeUid is string
+        && request.resource.data.status == 'open';
+
+      allow update: if lead() && request.resource.data.status in ['open', 'done'];
+      allow update: if editor()
+        && resource.data.assigneeUid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'doneAt', 'doneBy', 'doneByUid', 'doneHow', 'doneReason'])
+        && request.resource.data.status in ['open', 'done'];
+
+      allow delete: if lead();
+    }
+
     /* ------------------------------ everything else ----------------------------- */
     // Clients, payments, follow-ups, promises, MyCase mirror, prepared figures, reports...
     // Everyone in the firm reads; the billing team and up write. Collections only the
     // server writes (MyCase mirror, portfolio, RingCentral) are written by the functions,
     // which these rules do not limit.
-    // (Rules that match the same document add up, so "users" is left out here: otherwise
-    // the billing team could change roles through this rule.)
+    // (Rules that match the same document add up, so "users" and "tasks" are left out
+    // here: otherwise the billing team could change roles or anyone's tasks through this rule.)
     match /{collection}/{document=**} {
-      allow read: if reader();
-      allow write: if editor() && collection != 'users';
+      allow read: if reader() && collection != 'tasks';
+      allow write: if editor() && !(collection in ['users', 'tasks']);
     }
   }
 }

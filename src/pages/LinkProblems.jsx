@@ -6,7 +6,7 @@
 //     whether they are the same before linking.
 //   - Two records on one case: usually a duplicate; both records are shown side by side
 //     against the case, and billing keeps one for MyCase.
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Card, Chip, CircularProgress, Link, MenuItem, Stack, TablePagination, TextField, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { collection, onSnapshot } from "firebase/firestore";
@@ -15,6 +15,8 @@ import { Link as RouterLink } from "react-router-dom";
 import db, { app } from "../firebase";
 import { caseTypeFromMyCase } from "../billing/caseTypes";
 import { displayPhone } from "../billing/contact";
+import { AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
+import { linkIssueItem } from "../tasks/tasks";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
 const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -87,7 +89,7 @@ function Side({ title, color, rows }) {
 
 const FIELDS = [["name", "Name"], ["case", "Case"], ["type", "Case type"], ["start", "Started"], ["total", "Billed"], ["paid", "Paid"]];
 
-function UnlinkedCard({ u, busy, note, onLink }) {
+function UnlinkedCard({ u, busy, note, onLink, assign }) {
   const theme = useTheme();
   const [pick, setPick] = useState(0);
   const k = (u.candidates || [])[pick];
@@ -114,7 +116,11 @@ function UnlinkedCard({ u, busy, note, onLink }) {
   return (
     <Card sx={{ mb: 1.5, overflow: "hidden" }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ px: 2, py: 1.25, borderBottom: 1, borderColor: "divider" }} useFlexGap flexWrap="wrap">
-        <Typography fontWeight={800}>{u.clientName}</Typography>
+        <Stack direction="row" alignItems="center" spacing={0.5} useFlexGap flexWrap="wrap">
+          {assign && <AssignCheck a={assign} item={linkIssueItem(u)} />}
+          <Typography fontWeight={800}>{u.clientName}</Typography>
+          {assign && <AssigneeChip a={assign} kind="link" id={String(u.id)} sx={{ ml: 0.5 }} />}
+        </Stack>
         {cmp ? (
           <Box component="span" sx={{ fontSize: 12.5, fontWeight: 800, px: 1.25, py: 0.4, borderRadius: 99, color: levelColor, bgcolor: alpha(levelColor, 0.12) }}>
             {cmp.level === "strong" ? "✓ Strong match" : cmp.level === "possible" ? "? Possible match" : "✕ Weak match"} · {cmp.same} of {cmp.of} the same
@@ -172,7 +178,7 @@ function UnlinkedCard({ u, busy, note, onLink }) {
   );
 }
 
-function SharedCard({ s, busy, notes, onKeep }) {
+function SharedCard({ s, busy, notes, onKeep, assign }) {
   const theme = useTheme();
   const k = s.case || {};
   const rowsFor = (c) => [
@@ -188,8 +194,10 @@ function SharedCard({ s, busy, notes, onKeep }) {
   return (
     <Card sx={{ mb: 1.5, overflow: "hidden" }}>
       <Box sx={{ px: 2, py: 1.25, bgcolor: alpha(theme.palette.primary.main, 0.07), borderBottom: 1, borderColor: "divider" }}>
-        <Typography variant="body2" fontWeight={800} color="primary.main">
+        <Typography variant="body2" fontWeight={800} color="primary.main" component="div">
+          {assign && <AssignCheck a={assign} item={linkIssueItem(s)} sx={{ mr: 0.5 }} />}
           MyCase case: <Link href={MYCASE + s.caseId} target="_blank" rel="noopener noreferrer" underline="hover">{s.caseName || `Case ${s.caseId}`}</Link>
+          {assign && <AssigneeChip a={assign} kind="link" id={String(s.id)} sx={{ ml: 1 }} />}
         </Typography>
         <Typography variant="caption" color="text.secondary" fontWeight={700}>
           {[k.practiceArea, k.openedDate ? `opened ${day(k.openedDate)}` : null, k.invoiceTotal != null ? `${money(k.invoiceTotal)} billed · ${money(k.invoicePaid)} paid` : null, k.phone ? displayPhone(k.phone) : null].filter(Boolean).join(" · ")}
@@ -218,7 +226,7 @@ function SharedCard({ s, busy, notes, onKeep }) {
   );
 }
 
-export default function LinkProblems({ search = "" }) {
+export default function LinkProblems({ search = "", assign = null, focus = "" }) {
   const [issues, setIssues] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState({});
@@ -233,6 +241,14 @@ export default function LinkProblems({ search = "" }) {
     (snap) => setIssues(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
     (e) => { console.error(e); setError("Could not load link problems."); setIssues([]); }
   ), []);
+  // Opened from My tasks (?item=<id>): show the list the item is on, once.
+  const focused = useRef(false);
+  useEffect(() => {
+    const hit = focus && !focused.current && (issues || []).find((i) => i.id === focus);
+    if (!hit) return;
+    focused.current = true;
+    setSub(hit.type === "shared" ? "shared" : "unlinked");
+  }, [focus, issues]);
 
   const call = async (key, fn, payload, done) => {
     setBusy((b) => ({ ...b, [key]: true }));
@@ -269,12 +285,13 @@ export default function LinkProblems({ search = "" }) {
           <Chip key={k} label={l} onClick={() => setSub(k)} color={sub === k ? "primary" : "default"} variant={sub === k ? "filled" : "outlined"} sx={{ fontWeight: 800 }} />
         ))}
       </Stack>
+      {assign && <AssignBar a={assign} items={(sub === "unlinked" ? unlinked.slice(page * perPage, page * perPage + perPage) : shared).map(linkIssueItem)} />}
       {sub === "unlinked" ? (
         unlinked.length === 0 ? (
           <Alert severity="success">Every open record is linked to a MyCase case.</Alert>
         ) : (
           unlinked.slice(page * perPage, page * perPage + perPage).map((u) => (
-            <UnlinkedCard key={u.id} u={u} busy={Object.keys(busy).some((k) => k.startsWith(u.id) && busy[k])}
+            <UnlinkedCard key={u.id} u={u} assign={assign} busy={Object.keys(busy).some((k) => k.startsWith(u.id) && busy[k])}
               note={Object.entries(notes).find(([k]) => k.startsWith(u.id))?.[1]}
               onLink={(rec, k) => call(`${rec.id}_${k.caseId}`, "linkMyCaseClient", { clientId: rec.clientId, caseId: k.caseId }, "Linked. It moves to Existing clients to tag.")} />
           )).concat(unlinked.length > 25 ? [
@@ -290,7 +307,7 @@ export default function LinkProblems({ search = "" }) {
         <Alert severity="success">No MyCase case has more than one record.</Alert>
       ) : (
         shared.map((s) => (
-          <SharedCard key={s.id} s={s} busy={busy} notes={notes}
+          <SharedCard key={s.id} s={s} assign={assign} busy={busy} notes={notes}
             onKeep={(sh, c, key) => call(key, "keepMyCaseRecord", { caseId: sh.caseId, clientId: c.clientId }, "Kept for MyCase.")} />
         ))
       )}

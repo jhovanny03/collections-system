@@ -2,7 +2,7 @@
 import { test, before, after, beforeEach } from "node:test";
 import fs from "node:fs";
 import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, arrayUnion } from "firebase/firestore";
+import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, arrayUnion, collection, query, where, deleteField } from "firebase/firestore";
 
 const OWNER = "jhovanny@rahmanlawpllc.com";
 let env;
@@ -32,6 +32,10 @@ beforeEach(async () => {
     for (const [uid, data] of Object.entries(users)) await setDoc(doc(db, "users", uid), data);
     await setDoc(doc(db, "clients", "c1"), { firstName: "Ana", communicationLogs: [] });
     await setDoc(doc(db, "followUpsCohorts", "2026-11", "items", "i1"), { status: "" });
+    // Tasks a lead assigned: one to billing, one to someone else.
+    const task = (assigneeUid) => ({ kind: "setup", queue: "caseSetup", itemId: "123", itemKey: "setup:123", title: "Ana", assigneeUid, assigneeName: assigneeUid, assignedByUid: "lead", assignedByName: "Lead", assignedAt: "2026-12-03T10:00:00.000Z", dueDate: "2026-12-05", note: "", status: "open" });
+    await setDoc(doc(db, "tasks", "mine"), task("billing"));
+    await setDoc(doc(db, "tasks", "theirs"), task("billing2"));
   });
 });
 
@@ -118,6 +122,48 @@ test("billing and leads write clients, payments, promises and follow-ups", async
     await assertSucceeds(updateDoc(doc(db, "followUpsCohorts", "2026-11", "items", "i1"), { status: "Promise" }));
     await assertSucceeds(setDoc(doc(db, "clients", "new1"), { firstName: "New" }));
   }
+});
+
+/* ---------------------------------- tasks ---------------------------------- */
+const newTask = (by, assigneeUid = "billing") => ({ kind: "review", queue: "mycaseReview", itemId: "r1", itemKey: "review:r1", title: "Bo", assigneeUid, assigneeName: "B", assignedByUid: by, assignedByName: by, assignedAt: "2026-12-03T10:00:00.000Z", dueDate: "", note: "", status: "open" });
+const done = { status: "done", doneAt: "2026-12-03T12:00:00.000Z", doneBy: "B", doneByUid: "billing", doneHow: "manual", doneReason: "Marked done" };
+
+test("billing sees only their own tasks", async () => {
+  await assertSucceeds(getDoc(doc(billing(), "tasks", "mine")));
+  await assertFails(getDoc(doc(billing(), "tasks", "theirs")));
+  await assertSucceeds(getDocs(query(collection(billing(), "tasks"), where("assigneeUid", "==", "billing"), where("status", "==", "open"))));
+  await assertFails(getDocs(query(collection(billing(), "tasks"), where("status", "==", "open"))));
+});
+test("billing marks their own task done and reopens it, nothing more", async () => {
+  await assertSucceeds(updateDoc(doc(billing(), "tasks", "mine"), done));
+  await assertSucceeds(updateDoc(doc(billing(), "tasks", "mine"), { status: "open", doneAt: deleteField(), doneBy: deleteField(), doneByUid: deleteField(), doneHow: deleteField(), doneReason: deleteField() }));
+  await assertFails(updateDoc(doc(billing(), "tasks", "mine"), { assigneeUid: "billing2" }));
+  await assertFails(updateDoc(doc(billing(), "tasks", "mine"), { dueDate: "2027-01-01" }));
+  await assertFails(updateDoc(doc(billing(), "tasks", "mine"), { status: "whatever" }));
+  await assertFails(updateDoc(doc(billing(), "tasks", "theirs"), done));
+});
+test("billing cannot create, assign or remove tasks", async () => {
+  await assertFails(setDoc(doc(billing(), "tasks", "n1"), newTask("billing")));
+  await assertFails(deleteDoc(doc(billing(), "tasks", "mine")));
+});
+test("viewers and disabled accounts get no tasks", async () => {
+  await assertFails(getDoc(doc(viewer(), "tasks", "mine")));
+  await assertFails(setDoc(doc(viewer(), "tasks", "n1"), newTask("viewer")));
+  const gone = as("gone", "gone@rahmanlawpllc.com");
+  await assertFails(getDoc(doc(gone, "tasks", "mine")));
+});
+test("leads, admins and the owner see, assign, move and remove every task", async () => {
+  for (const [uid, db] of [["lead", lead()], ["admin", admin()], ["owner", owner()]]) {
+    await assertSucceeds(getDocs(collection(db, "tasks")));
+    await assertSucceeds(setDoc(doc(db, "tasks", `n_${uid}`), newTask(uid)));
+    await assertSucceeds(updateDoc(doc(db, "tasks", `n_${uid}`), { assigneeUid: "billing2", assignedByUid: uid, dueDate: "2026-12-10" }));
+    await assertSucceeds(updateDoc(doc(db, "tasks", `n_${uid}`), done));
+    await assertSucceeds(deleteDoc(doc(db, "tasks", `n_${uid}`)));
+  }
+});
+test("a lead cannot create a task in someone else's name", async () => {
+  await assertFails(setDoc(doc(lead(), "tasks", "n1"), newTask("admin")));
+  await assertFails(setDoc(doc(lead(), "tasks", "n2"), { ...newTask("lead"), status: "done" }));
 });
 
 /* ------------------------------ admins / owner ----------------------------- */

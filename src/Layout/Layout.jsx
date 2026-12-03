@@ -27,6 +27,7 @@ const PAGES = [
   ["/dashboard", "Home"],
   ["/clients", "Clients"],
   ["/client/:id", "Client"],
+  ["/my-tasks", "My tasks"],
   ["/follow-ups", "Follow-ups"],
   ["/promised-payments", "Promised payments"],
   ["/initial-payments", "Initial payments"],

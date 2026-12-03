@@ -9,9 +9,9 @@
 //  4. Termination & closing: possible terminations, on hold for payment, and clients that
 //     should already be closed (src/pages/dataQuality/CloseCheckTab.jsx).
 // Rows come from the prepared figures (src/data/BookProvider.jsx); "Update figures" redoes them.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, LinearProgress, Link as MuiLink, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tab, Tabs, Typography } from "@mui/material";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { arrayUnion, doc, getDoc, updateDoc } from "firebase/firestore";
 import db from "../firebase";
 import { useBook } from "../data/BookProvider";
@@ -22,6 +22,8 @@ import { money, monthLabel } from "../billing/portfolio";
 import { confirmedEntry, STANDARD_MONTHLY, MISMATCH_REASONS } from "../billing/dataQuality";
 import { PageHeader, Section, StatCard, Tiles, Empty } from "../ui/kit";
 import CloseCheckTab from "./dataQuality/CloseCheckTab";
+import { useAssign, useFocusRow, AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
+import { dqItem } from "../tasks/tasks";
 
 const REASONS = {
   quiet: { label: "No payment in 6+ months", tone: "error", todo: "Review for write-off, outside collections or closing the case." },
@@ -45,7 +47,12 @@ export default function DataQuality() {
   const { counts } = useWorkQueue();
   const { isEditorOrHigher } = useAuth();
   const editor = isEditorOrHigher();
-  const [tab, setTab] = useState("amounts");
+  // Links from My tasks: ?tab=<tab>&focus=<client id>
+  const [params] = useSearchParams();
+  const focus = params.get("focus") || "";
+  const assign = useAssign();
+  const focusRow = useFocusRow(focus);
+  const [tab, setTab] = useState(() => (["amounts", "mycase", "ended", "services", "closing", "queues"].includes(params.get("tab")) ? params.get("tab") : "amounts"));
   const [reason, setReason] = useState("quiet");
   // Paying less matters most: it makes a client look behind when they may have agreed to it.
   const [side, setSide] = useState("less");
@@ -78,6 +85,22 @@ export default function DataQuality() {
   const less = steady.filter((r) => r.steadyPay.amount < r.steadyPay.expected);
   const more = steady.filter((r) => r.steadyPay.amount > r.steadyPay.expected);
   const shown = side === "less" ? less : more;
+
+  // Opened from My tasks: show the sub-list the client is on, once the rows are in.
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focus || focused.current || !rows.length) return;
+    const r = rows.find((x) => String(x.id) === focus);
+    if (!r) return;
+    focused.current = true;
+    if (r.steadyPay) setSide(r.steadyPay.amount < r.steadyPay.expected ? "less" : "more");
+    if (r.planEnded && REASONS[r.endedReason]) setReason(r.endedReason);
+    if (r.mycaseCheck) setWhy("all");
+  }, [focus, rows]);
+  const pickTab = (v) => { setTab(v); assign.clear(); };
+  // Row pieces for team leads: a checkbox, and who it is assigned to.
+  const pickBox = (kind, r) => <AssignCheck a={assign} item={dqItem(kind, r)} sx={{ mr: 0.5 }} />;
+  const chip = (kind, r) => <AssigneeChip a={assign} kind={kind} id={String(r.id)} sx={{ ml: 1 }} />;
 
   // Both decisions are written on the client (and noted in its log); the plan change
   // shows in the figures after "Update figures" or the next sync.
@@ -136,7 +159,7 @@ export default function DataQuality() {
         <StatCard label="Queues to clear" value={queues.reduce((s, q) => s + (q.n || 0), 0).toLocaleString()} sub="tags, new cases, links, review" onClick={() => setTab("queues")} />
       </Tiles>
 
-      <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
+      <Tabs value={tab} onChange={(_, v) => pickTab(v)} sx={{ mb: 2 }}>
         <Tab value="amounts" label={`Monthly amount to confirm (${open.length})`} />
         <Tab value="mycase" label={`Doesn't match MyCase (${mismatch.length})`} />
         <Tab value="ended" label={`Plan ended, still owes (${ended.length})`} />
@@ -156,6 +179,7 @@ export default function DataQuality() {
             <Chip clickable color={side === "less" ? "warning" : "default"} variant={side === "less" ? "filled" : "outlined"} onClick={() => setSide("less")} label={`Pay less · ${less.length} · may look behind when they are not`} />
             <Chip clickable color={side === "more" ? "info" : "default"} variant={side === "more" ? "filled" : "outlined"} onClick={() => setSide("more")} label={`Pay more · ${more.length} · usually catching up; figures already right`} />
           </Stack>
+          {shown.length > 0 && <AssignBar a={assign} items={shown.filter((r) => !done[r.id]).map((r) => dqItem("dq_amounts", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {shown.length === 0 ? (
             <Empty title="Nothing to confirm">Every client pays what their plan expects.</Empty>
           ) : (
@@ -176,9 +200,11 @@ export default function DataQuality() {
                     const sp = r.steadyPay;
                     const d = done[r.id];
                     return (
-                      <TableRow key={r.id} hover sx={{ opacity: d ? 0.55 : 1 }}>
+                      <TableRow key={r.id} hover sx={{ opacity: d ? 0.55 : 1 }} {...focusRow(r.id)}>
                         <TableCell>
+                          {!d && pickBox("dq_amounts", r)}
                           <MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>
+                          {chip("dq_amounts", r)}
                           <Typography variant="caption" color="text.secondary" display="block">{r.caseType} · {sp.months} of the last 6 months</Typography>
                         </TableCell>
                         <TableCell align="right">{money(sp.expected)}</TableCell>
@@ -228,6 +254,7 @@ export default function DataQuality() {
                 label={`${v.label} · ${endedBy[k].length} · ${money(endedBy[k].reduce((s, r) => s + r.amountDue, 0))}`} />
             ))}
           </Stack>
+          {endedBy[reason].length > 0 && <AssignBar a={assign} items={endedBy[reason].slice(0, 300).map((r) => dqItem("dq_ended", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {endedBy[reason].length === 0 ? (
             <Empty title="No one here" />
           ) : (
@@ -245,8 +272,8 @@ export default function DataQuality() {
                 </TableHead>
                 <TableBody>
                   {endedBy[reason].slice(0, 300).map((r) => (
-                    <TableRow key={r.id} hover>
-                      <TableCell><MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink></TableCell>
+                    <TableRow key={r.id} hover {...focusRow(r.id)}>
+                      <TableCell>{pickBox("dq_ended", r)}<MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>{chip("dq_ended", r)}</TableCell>
                       <TableCell>{r.caseType}</TableCell>
                       <TableCell align="right" sx={{ fontWeight: 800, color: "error.main" }}>{money(r.amountDue)}</TableCell>
                       <TableCell align="right">{money(r.balance)}</TableCell>
@@ -275,6 +302,7 @@ export default function DataQuality() {
                 label={`${label} · ${mismatchBy[k].length} · ${money(Math.abs(mismatchBy[k].reduce((s, r) => s + r.mycaseCheck.diff, 0)))}`} />
             ))}
           </Stack>
+          {mismatchShown.length > 0 && <AssignBar a={assign} items={mismatchShown.slice(0, 300).map((r) => dqItem("dq_mycase", r))} sx={{ mx: 2, mb: 1 }} />}
           {mismatchShown.length === 0 ? (
             <Empty title="Every balance matches MyCase" />
           ) : (
@@ -292,9 +320,11 @@ export default function DataQuality() {
                 </TableHead>
                 <TableBody>
                   {mismatchShown.slice(0, 300).map((r) => (
-                    <TableRow key={r.id} hover>
+                    <TableRow key={r.id} hover {...focusRow(r.id)}>
                       <TableCell>
+                        {pickBox("dq_mycase", r)}
                         <MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>
+                        {chip("dq_mycase", r)}
                         <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 320 }}>{r.caseTitle}</Typography>
                       </TableCell>
                       <TableCell><Chip size="small" variant="outlined" color={r.mycaseCheck.reason === "lower" ? "info" : "warning"} label={MISMATCH_REASONS[r.mycaseCheck.reason] || r.mycaseCheck.reason} /></TableCell>
@@ -318,6 +348,7 @@ export default function DataQuality() {
           subtitle="An additional service (removal defense, derivative...) has two invoices in MyCase: its initial payment and a monthly-plan invoice. These clients have the initial tagged but no plan for it yet. When billing creates the monthly invoice, it shows on MyCase Review: tag it Monthly plan with the same service."
           pad={false}
         >
+          {unpaired.length > 0 && <AssignBar a={assign} items={unpaired.map((r) => dqItem("dq_services", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {unpaired.length === 0 ? (
             <Empty title="Every additional service has its plan" />
           ) : (
@@ -333,8 +364,8 @@ export default function DataQuality() {
                 </TableHead>
                 <TableBody>
                   {unpaired.map((r) => (
-                    <TableRow key={r.id} hover>
-                      <TableCell><MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink></TableCell>
+                    <TableRow key={r.id} hover {...focusRow(r.id)}>
+                      <TableCell>{pickBox("dq_services", r)}<MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>{chip("dq_services", r)}</TableCell>
                       <TableCell>{r.servicesMissingPlan.map((x) => <Chip key={x} size="small" color="warning" variant="outlined" label={x} sx={{ mr: 0.5 }} />)}</TableCell>
                       <TableCell>{r.caseType}</TableCell>
                       <TableCell align="right">{r.amountDue > 0 ? money(r.amountDue) : "—"}</TableCell>
@@ -347,7 +378,7 @@ export default function DataQuality() {
         </Section>
       )}
 
-      {tab === "closing" && <CloseCheckTab rows={rows} editor={editor} />}
+      {tab === "closing" && <CloseCheckTab rows={rows} editor={editor} assign={assign} focus={focus} />}
 
       {tab === "queues" && (
         <Tiles min={230}>

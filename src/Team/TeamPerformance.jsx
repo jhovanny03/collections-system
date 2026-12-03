@@ -16,6 +16,7 @@ import { money, pct, ymOf, ymdOf } from "../billing/portfolio";
 import { chartColors } from "../theme/brand";
 import { PageHeader, StatCard, Section, Tiles, Empty } from "../ui/kit";
 import PhoneActivity from "./PhoneActivity";
+import TaskProgress from "./TaskProgress";
 import { parseDate } from "../utils/dates";
 
 const PERIODS = [
@@ -236,6 +237,8 @@ export default function TeamPerformance() {
             <StatCard label="Cases set up / reviewed" value={`${totals.setups} / ${totals.reviews}`} sub="Case Setup / MyCase Review" />
             <StatCard label="Payments typed in" value={money(totals.payments)} sub="By hand (MyCase payments arrive on their own)" />
           </Tiles>
+
+          <TaskProgress />
 
           <Section title="By person" subtitle={`${from.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – ${to.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`} pad={false} sx={{ mb: 3 }}>
             {data.list.length === 0 ? (

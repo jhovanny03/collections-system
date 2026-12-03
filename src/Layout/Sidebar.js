@@ -16,6 +16,7 @@ import RuleRounded from "@mui/icons-material/RuleRounded";
 import FactCheckRounded from "@mui/icons-material/FactCheckRounded";
 import InsightsRounded from "@mui/icons-material/InsightsRounded";
 import GroupsRounded from "@mui/icons-material/GroupsRounded";
+import AssignmentIndRounded from "@mui/icons-material/AssignmentIndRounded";
 import ManageAccountsRounded from "@mui/icons-material/ManageAccountsRounded";
 import PersonAddAlt1Rounded from "@mui/icons-material/PersonAddAlt1Rounded";
 import ChevronLeftRounded from "@mui/icons-material/ChevronLeftRounded";
@@ -24,6 +25,7 @@ import { NavLink, Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
 import { FEATURES } from "../config/features";
 import { useWorkQueue } from "../data/WorkQueueProvider";
+import { useTasks } from "../tasks/TasksProvider";
 import { BRAND } from "../theme/brand";
 import { ReactComponent as LogoMono } from "../assets/rahman-law-logo-mono.svg";
 
@@ -33,6 +35,7 @@ export const COLLAPSED_W = 68;
 function useSections() {
   const { isEditorOrHigher, isLeadOrHigher, canManageUsers } = useAuth();
   const { counts } = useWorkQueue();
+  const { mine } = useTasks();
   const s = [
     {
       title: null,
@@ -46,6 +49,7 @@ function useSections() {
     s.push({
       title: "Work",
       items: [
+        { text: "My tasks", icon: <AssignmentIndRounded />, to: "/my-tasks", badge: mine.length, hint: "Work your team lead assigned to you" },
         { text: "Follow-ups", icon: <PhoneInTalkRounded />, to: "/follow-ups", badge: counts.followUpsOpen, hint: "Clients who missed this month's payment" },
         { text: "Promised payments", icon: <EventAvailableRounded />, to: "/promised-payments", badge: counts.promisesToday, hint: "Promises due today and coming up" },
         { text: "Failed payments", icon: <CreditCardOffRounded />, to: "/failed-payments", badge: counts.failedOpen, hint: "Payments MyCase couldn't charge this month, not paid since" },
