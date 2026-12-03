@@ -101,6 +101,13 @@ export default function DataQuality() {
   // Row pieces for team leads: a checkbox, and who it is assigned to.
   const pickBox = (kind, r) => <AssignCheck a={assign} item={dqItem(kind, r)} sx={{ mr: 0.5 }} />;
   const chip = (kind, r) => <AssigneeChip a={assign} kind={kind} id={String(r.id)} sx={{ ml: 1 }} />;
+  // Clients assigned to someone else leave the tables (they are in the assignment queue).
+  const inQueue = (kind) => (r) => assign.keep(kind, r.id);
+  const allAssigned = <Alert severity="info" sx={{ m: 2 }}>Everything here is assigned. {assign.lead ? "See the assignment queue above." : "Teammates have these."}</Alert>;
+  const shownQ = shown.filter((r) => done[r.id] || assign.keep("dq_amounts", r.id));
+  const endedQ = endedBy[reason].filter(inQueue("dq_ended"));
+  const mismatchQ = mismatchShown.filter(inQueue("dq_mycase"));
+  const unpairedQ = unpaired.filter(inQueue("dq_services"));
 
   // Both decisions are written on the client (and noted in its log); the plan change
   // shows in the figures after "Update figures" or the next sync.
@@ -182,7 +189,7 @@ export default function DataQuality() {
           {shown.length > 0 && <AssignBar a={assign} items={shown.filter((r) => !done[r.id]).map((r) => dqItem("dq_amounts", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {shown.length === 0 ? (
             <Empty title="Nothing to confirm">Every client pays what their plan expects.</Empty>
-          ) : (
+          ) : shownQ.length === 0 ? allAssigned : (
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -196,7 +203,7 @@ export default function DataQuality() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {shown.map((r) => {
+                  {shownQ.map((r) => {
                     const sp = r.steadyPay;
                     const d = done[r.id];
                     return (
@@ -254,10 +261,10 @@ export default function DataQuality() {
                 label={`${v.label} · ${endedBy[k].length} · ${money(endedBy[k].reduce((s, r) => s + r.amountDue, 0))}`} />
             ))}
           </Stack>
-          {endedBy[reason].length > 0 && <AssignBar a={assign} items={endedBy[reason].slice(0, 300).map((r) => dqItem("dq_ended", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
+          {endedBy[reason].length > 0 && <AssignBar a={assign} items={endedBy[reason].map((r) => dqItem("dq_ended", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {endedBy[reason].length === 0 ? (
             <Empty title="No one here" />
-          ) : (
+          ) : endedQ.length === 0 ? allAssigned : (
             <TableContainer sx={{ mt: 1 }}>
               <Table size="small">
                 <TableHead>
@@ -271,7 +278,7 @@ export default function DataQuality() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {endedBy[reason].slice(0, 300).map((r) => (
+                  {endedQ.slice(0, 300).map((r) => (
                     <TableRow key={r.id} hover {...focusRow(r.id)}>
                       <TableCell>{pickBox("dq_ended", r)}<MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>{chip("dq_ended", r)}</TableCell>
                       <TableCell>{r.caseType}</TableCell>
@@ -302,10 +309,10 @@ export default function DataQuality() {
                 label={`${label} · ${mismatchBy[k].length} · ${money(Math.abs(mismatchBy[k].reduce((s, r) => s + r.mycaseCheck.diff, 0)))}`} />
             ))}
           </Stack>
-          {mismatchShown.length > 0 && <AssignBar a={assign} items={mismatchShown.slice(0, 300).map((r) => dqItem("dq_mycase", r))} sx={{ mx: 2, mb: 1 }} />}
+          {mismatchShown.length > 0 && <AssignBar a={assign} items={mismatchShown.map((r) => dqItem("dq_mycase", r))} sx={{ mx: 2, mb: 1 }} />}
           {mismatchShown.length === 0 ? (
             <Empty title="Every balance matches MyCase" />
-          ) : (
+          ) : mismatchQ.length === 0 ? allAssigned : (
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -319,7 +326,7 @@ export default function DataQuality() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {mismatchShown.slice(0, 300).map((r) => (
+                  {mismatchQ.slice(0, 300).map((r) => (
                     <TableRow key={r.id} hover {...focusRow(r.id)}>
                       <TableCell>
                         {pickBox("dq_mycase", r)}
@@ -336,7 +343,7 @@ export default function DataQuality() {
                   ))}
                 </TableBody>
               </Table>
-              {mismatchShown.length > 300 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", p: 1.5 }}>Showing the 300 biggest differences; the CSV has all {mismatchShown.length}.</Typography>}
+              {mismatchQ.length > 300 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", p: 1.5 }}>Showing the 300 biggest differences; the CSV has all {mismatchShown.length}.</Typography>}
             </TableContainer>
           )}
         </Section>
@@ -351,7 +358,7 @@ export default function DataQuality() {
           {unpaired.length > 0 && <AssignBar a={assign} items={unpaired.map((r) => dqItem("dq_services", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           {unpaired.length === 0 ? (
             <Empty title="Every additional service has its plan" />
-          ) : (
+          ) : unpairedQ.length === 0 ? allAssigned : (
             <TableContainer>
               <Table size="small">
                 <TableHead>
@@ -363,7 +370,7 @@ export default function DataQuality() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {unpaired.map((r) => (
+                  {unpairedQ.map((r) => (
                     <TableRow key={r.id} hover {...focusRow(r.id)}>
                       <TableCell>{pickBox("dq_services", r)}<MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>{chip("dq_services", r)}</TableCell>
                       <TableCell>{r.servicesMissingPlan.map((x) => <Chip key={x} size="small" color="warning" variant="outlined" label={x} sx={{ mr: 0.5 }} />)}</TableCell>

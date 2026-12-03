@@ -368,11 +368,14 @@ function WaitingCertification({ search, assign: a }) {
   ), []);
   if (!rows) return <LinearProgress />;
   const q = String(search || "").trim().toLowerCase();
-  const list = rows.filter((c) => !q || `${c.firstName} ${c.lastName} ${c.caseTitle || ""}`.toLowerCase().includes(q));
-  if (!list.length) return <Alert severity="info">No client is waiting for a U visa certification.</Alert>;
+  const all = rows.filter((c) => !q || `${c.firstName} ${c.lastName} ${c.caseTitle || ""}`.toLowerCase().includes(q));
+  if (!all.length) return <Alert severity="info">No client is waiting for a U visa certification.</Alert>;
+  // Clients assigned to someone else leave the list (they are in the assignment queue).
+  const list = all.filter((c) => a.keep("cert", c.id));
   return (
     <Stack spacing={1}>
-      <AssignBar a={a} items={list.map(certItem)} sx={{ mb: 0.5 }} />
+      <AssignBar a={a} items={all.map(certItem)} sx={{ mb: 0.5 }} />
+      {!list.length && <Alert severity="info">Everything here is assigned. {a.lead ? "See the assignment queue above." : "Teammates have these."}</Alert>}
       {list.map((c) => (
         <Card key={c.id} variant="outlined" sx={{ p: 1.5, borderRadius: 2.5 }}>
           <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between" flexWrap="wrap" useFlexGap>
@@ -528,7 +531,7 @@ export default function CaseSetup() {
     return n;
   }, [cases, tab, showRemoved]);
 
-  const filtered = useMemo(() => {
+  const matched = useMemo(() => {
     const s = search.trim().toLowerCase();
     if (!cases) return [];
     const inGroup = tab !== "setup" || group === "all" || showRemoved ? cases : cases.filter((c) => caseGroup(c) === group);
@@ -536,6 +539,8 @@ export default function CaseSetup() {
     return inGroup.filter((c) =>
       [c.name, c.caseNumber, c.practiceArea, ...(c.clientNames || [])].some((v) => String(v || "").toLowerCase().includes(s)));
   }, [cases, search, tab, group, showRemoved]);
+  // Cases assigned to someone else leave the list (they are in the assignment queue above it).
+  const filtered = useMemo(() => (showRemoved ? matched : matched.filter((c) => assign.keep(tab, c.id))), [matched, assign, tab, showRemoved]);
 
   const total = useMemo(() => filtered.reduce((s, c) => s + (c.openBalance || 0), 0), [filtered]);
   const job = JOBS.find((j) => j.key === tab);
@@ -646,8 +651,11 @@ export default function CaseSetup() {
                 : "No clients waiting for tags."}
             </Alert>
           )}
-          {cases && filtered.length > 0 && !showRemoved && (
-            <AssignBar a={assign} items={filtered.slice(page * perPage, page * perPage + perPage).map((c) => caseItem(tab, c))} />
+          {cases && matched.length > 0 && !showRemoved && (
+            <AssignBar a={assign} items={matched.map((c) => caseItem(tab, c))} />
+          )}
+          {cases && matched.length > 0 && filtered.length === 0 && (
+            <Alert severity="info">Everything here is assigned. {assign.lead ? "See the assignment queue above." : "Teammates have these."}</Alert>
           )}
           {cases && filtered.length > 0 && (
             <Typography variant="caption" color="text.secondary" fontWeight={700} sx={{ display: "block", mb: 1 }}>

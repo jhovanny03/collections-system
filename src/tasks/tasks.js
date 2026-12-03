@@ -72,9 +72,36 @@ const q = (s) => encodeURIComponent(String(s || "").trim());
 export function linkFor(kind, itemId, search = "") {
   const k = KINDS[kind];
   if (!k) return "/dashboard";
-  if (k.queue === "caseSetup") return `/case-setup?tab=${k.tab}${search ? `&q=${q(search)}` : ""}${kind === "link" ? `&item=${q(itemId)}` : ""}`;
+  if (k.queue === "caseSetup") return `/case-setup?tab=${k.tab}${search ? `&q=${q(search)}` : ""}&item=${q(itemId)}`;
   if (k.queue === "mycaseReview") return `/mycase-review?item=${q(itemId)}${search ? `&q=${q(search)}` : ""}`;
   return `/data-quality?tab=${k.tab}&focus=${q(itemId)}`;
+}
+
+/* ------------------------------ the queues and assignment ------------------------------ */
+
+/**
+ * Does an item leave the queue list because it is assigned? Items assigned to someone else
+ * do (they are in that person's My tasks and in the section's assignment queue); items
+ * assigned to you stay, so you can work them.
+ */
+export const hiddenFromQueue = (task, uid) => !!task && task.assigneeUid !== uid;
+
+/**
+ * Share items out between people as evenly as possible. `load`: uid -> open tasks they
+ * already have (counted, so the person with the least work gets the next item).
+ * Returns Map uid -> items, in the order of `people`.
+ */
+export function splitEvenly(items, people, load = {}) {
+  const out = new Map(people.map((p) => [p.uid, []]));
+  if (!people.length) return out;
+  const count = new Map(people.map((p) => [p.uid, Number(load[p.uid] || 0)]));
+  for (const it of items) {
+    let best = people[0].uid;
+    for (const p of people) if (count.get(p.uid) < count.get(best)) best = p.uid;
+    out.get(best).push(it);
+    count.set(best, count.get(best) + 1);
+  }
+  return out;
 }
 
 /* --------- what a page hands to the assign dialog: { kind, itemId, title, subtitle, link } -------- */

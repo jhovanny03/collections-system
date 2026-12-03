@@ -84,12 +84,12 @@ service cloud.firestore {
 
     /* ---------------------------------- tasks ---------------------------------- */
     // Work a team lead assigns from Case Setup, MyCase Review and Data quality
-    // (src/tasks/). Leads and up see, create, reassign and remove every task. The person a
-    // task is assigned to (billing team and up) sees it and can only mark it done or
-    // reopen it; nobody else on the billing team sees it.
+    // (src/tasks/). Leads and up see, create, reassign and remove every task. The billing
+    // team sees every open task (so items a teammate has leave their queues) and their own
+    // done ones; the person a task is assigned to can only mark it done or reopen it.
     match /tasks/{taskId} {
       allow read: if lead()
-        || (editor() && resource.data.assigneeUid == request.auth.uid);
+        || (editor() && (resource.data.assigneeUid == request.auth.uid || resource.data.status == 'open'));
 
       allow create: if lead()
         && request.resource.data.assignedByUid == request.auth.uid

@@ -1,7 +1,8 @@
 // src/tasks/TasksProvider.jsx
 // Live task lists shared by the sidebar badge, My tasks, the queue pages and Team:
 //   mine      open tasks assigned to the signed-in person (billing team and up)
-//   teamOpen  every open task (team leads and up), for the assignee chips on the queues
+//   teamOpen  every open task (billing team and up): items assigned to someone else leave
+//             the queue lists, and leads see who has what (chips, assignment queue)
 //   members   who can be assigned (billing team and up, not disabled), leads only
 // While the app is open it also closes tasks whose item has left its queue: the person's
 // own tasks, and for a lead everyone's. Checked when the list changes and every 5 minutes.
@@ -39,13 +40,13 @@ export function TasksProvider({ children }) {
 
   useEffect(() => {
     setTeamOpen(null);
-    if (!lead) return undefined;
+    if (!canWork) return undefined;
     return onSnapshot(
       query(tasksCol(), where("status", "==", "open")),
       (s) => setTeamOpen(s.docs.map((d) => ({ id: d.id, ...d.data() }))),
       (e) => { console.warn("Team tasks not loaded:", e.message); setTeamOpen([]); }
     );
-  }, [lead]);
+  }, [canWork]);
 
   useEffect(() => {
     if (!lead) return;
@@ -75,12 +76,12 @@ export function TasksProvider({ children }) {
   }, [watchKey, !!rowsById]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const value = useMemo(() => {
-    const list = (lead ? teamOpen : mine) || EMPTY;
+    const list = teamOpen || mine || EMPTY;
     return {
       mine: mine || EMPTY,
       teamOpen: teamOpen || EMPTY,
       members,
-      // itemKey -> open task the signed-in person can see (all for a lead, own for billing)
+      // itemKey -> open task (everyone's)
       openByKey: new Map(list.map((t) => [t.itemKey || itemKey(t.kind, t.itemId), t])),
       ready: mine !== null,
       lead,

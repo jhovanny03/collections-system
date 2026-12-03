@@ -49,7 +49,9 @@ export default function CloseCheckTab({ rows, editor, assign = null, focus = "" 
     return m;
   }, [live]);
   const dismissed = flagged.filter((r) => r.closeCheck.dismissed);
-  const list = showDismissed ? dismissed : byGroup[group];
+  const allList = showDismissed ? dismissed : byGroup[group];
+  // Clients assigned to someone else leave the table (they are in the assignment queue).
+  const list = showDismissed || !assign ? allList : allList.filter((r) => done[r.id] || assign.keep("dq_closing", r.id));
   const shown = list.slice(page * perPage, page * perPage + perPage);
   // Opened from My tasks (?focus=<client id>): show that client's group and page, once.
   const focusRow = useFocusRow(focus);
@@ -148,11 +150,11 @@ export default function CloseCheckTab({ rows, editor, assign = null, focus = "" 
       </Stack>
       {error && <Alert severity="error" sx={{ m: 2 }} onClose={() => setError("")}>{error}</Alert>}
 
+      {assign && !showDismissed && allList.length > 0 && <AssignBar a={assign} items={allList.map((r) => dqItem("dq_closing", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
       {list.length === 0 ? (
-        <Empty title="No one here" />
+        allList.length ? <Alert severity="info" sx={{ m: 2 }}>Everything here is assigned. {assign?.lead ? "See the assignment queue above." : "Teammates have these."}</Alert> : <Empty title="No one here" />
       ) : (
         <>
-          {assign && !showDismissed && <AssignBar a={assign} items={shown.map((r) => dqItem("dq_closing", r))} sx={{ mx: 2, mt: 1.5, mb: 0 }} />}
           <TableContainer sx={{ mt: 1 }}>
             <Table size="small">
               <TableHead>

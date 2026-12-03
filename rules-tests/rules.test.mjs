@@ -36,6 +36,7 @@ beforeEach(async () => {
     const task = (assigneeUid) => ({ kind: "setup", queue: "caseSetup", itemId: "123", itemKey: "setup:123", title: "Ana", assigneeUid, assigneeName: assigneeUid, assignedByUid: "lead", assignedByName: "Lead", assignedAt: "2026-12-03T10:00:00.000Z", dueDate: "2026-12-05", note: "", status: "open" });
     await setDoc(doc(db, "tasks", "mine"), task("billing"));
     await setDoc(doc(db, "tasks", "theirs"), task("billing2"));
+    await setDoc(doc(db, "tasks", "theirsDone"), { ...task("billing2"), status: "done", doneAt: "2026-12-03T12:00:00.000Z" });
   });
 });
 
@@ -128,11 +129,13 @@ test("billing and leads write clients, payments, promises and follow-ups", async
 const newTask = (by, assigneeUid = "billing") => ({ kind: "review", queue: "mycaseReview", itemId: "r1", itemKey: "review:r1", title: "Bo", assigneeUid, assigneeName: "B", assignedByUid: by, assignedByName: by, assignedAt: "2026-12-03T10:00:00.000Z", dueDate: "", note: "", status: "open" });
 const done = { status: "done", doneAt: "2026-12-03T12:00:00.000Z", doneBy: "B", doneByUid: "billing", doneHow: "manual", doneReason: "Marked done" };
 
-test("billing sees only their own tasks", async () => {
+test("billing sees every open task (to keep assigned items out of their queues), not teammates' done ones", async () => {
   await assertSucceeds(getDoc(doc(billing(), "tasks", "mine")));
-  await assertFails(getDoc(doc(billing(), "tasks", "theirs")));
+  await assertSucceeds(getDoc(doc(billing(), "tasks", "theirs")));
+  await assertFails(getDoc(doc(billing(), "tasks", "theirsDone")));
   await assertSucceeds(getDocs(query(collection(billing(), "tasks"), where("assigneeUid", "==", "billing"), where("status", "==", "open"))));
-  await assertFails(getDocs(query(collection(billing(), "tasks"), where("status", "==", "open"))));
+  await assertSucceeds(getDocs(query(collection(billing(), "tasks"), where("status", "==", "open"))));
+  await assertFails(getDocs(collection(billing(), "tasks")));
 });
 test("billing marks their own task done and reopens it, nothing more", async () => {
   await assertSucceeds(updateDoc(doc(billing(), "tasks", "mine"), done));

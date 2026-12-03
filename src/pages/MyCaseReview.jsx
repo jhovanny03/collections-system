@@ -436,11 +436,13 @@ export default function MyCaseReview() {
     return out;
   }, [items]);
 
-  const list = useMemo(() => {
+  const matched = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (items || []).filter((it) => (!filter || groupOf(it.reason).key === filter)
       && (!q || [it.mycaseClientName, it.invoiceNumber, it.caseId, it.description].some((v) => String(v || "").toLowerCase().includes(q))));
   }, [items, filter, search]);
+  // Items assigned to someone else leave the list (they are in the assignment queue above it).
+  const list = useMemo(() => matched.filter((it) => assign.keep("review", it.id)), [matched, assign]);
   const pageList = useMemo(() => list.slice(page * perPage, page * perPage + perPage), [list, page, perPage]);
   const selected = list.find((it) => it.id === selectedId) || null;
   useEffect(() => {
@@ -491,6 +493,7 @@ export default function MyCaseReview() {
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {tab === "open" && items && matched.length > 0 && <AssignBar a={assign} items={matched.map(reviewItem)} />}
 
       <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: tab === "open" ? "400px minmax(0, 1fr)" : "1fr" }, alignItems: "start" }}>
         <Card sx={{ position: { lg: tab === "open" ? "sticky" : "static" }, top: { lg: 100 }, display: "flex", flexDirection: "column", maxHeight: { lg: tab === "open" ? "calc(100vh - 120px)" : "none" }, overflow: "hidden" }}>
@@ -510,11 +513,10 @@ export default function MyCaseReview() {
                 </Stack>
               )}
               {items === null && <LinearProgress />}
-              {items && list.length > 0 && assign.lead && (
-                <Box sx={{ px: 1, pt: 1 }}><AssignBar a={assign} items={pageList.map(reviewItem)} sx={{ mb: 1 }} /></Box>
-              )}
               {items && list.length === 0 && (
-                <Typography color="text.secondary" sx={{ p: 4, textAlign: "center" }}>{search || filter ? "Nothing matches." : "Nothing to review. Every MyCase payment is accounted for."}</Typography>
+                <Typography color="text.secondary" sx={{ p: 4, textAlign: "center" }}>
+                  {matched.length ? `Everything here is assigned. ${assign.lead ? "See the assignment queue above." : "Teammates have these."}` : search || filter ? "Nothing matches." : "Nothing to review. Every MyCase payment is accounted for."}
+                </Typography>
               )}
               <Box sx={{ overflowY: "auto", flex: 1 }}>
                 {pageList.map((it) => {

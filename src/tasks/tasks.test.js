@@ -1,4 +1,4 @@
-import { stillInQueue, linkFor, caseItem, reviewItem, dqItem, isOverdue, dueLabel, weekStart, progressByPerson, sortTasks, itemKey } from "./tasks";
+import { stillInQueue, linkFor, caseItem, reviewItem, dqItem, isOverdue, dueLabel, weekStart, progressByPerson, sortTasks, itemKey, hiddenFromQueue, splitEvenly } from "./tasks";
 
 const today = new Date(2026, 11, 3, 10, 0, 0); // Thu Dec 3, 2026
 
@@ -40,18 +40,37 @@ describe("stillInQueue", () => {
 
 describe("links and items", () => {
   test("links open the right tab with the item", () => {
-    expect(linkFor("plan", "55", "1234")).toBe("/case-setup?tab=plan&q=1234");
+    expect(linkFor("plan", "55", "1234")).toBe("/case-setup?tab=plan&q=1234&item=55");
     expect(linkFor("link", "u_9", "Ana Díaz")).toBe("/case-setup?tab=links&q=Ana%20D%C3%ADaz&item=u_9");
     expect(linkFor("review", "r1", "Bo")).toBe("/mycase-review?item=r1&q=Bo");
     expect(linkFor("dq_mycase", "c7")).toBe("/data-quality?tab=mycase&focus=c7");
   });
   test("items carry a title and link", () => {
     const c = caseItem("setup", { id: 55, name: "A (03-25) LOPEZ", clientNames: ["Ana Lopez"], caseNumber: "1234" });
-    expect(c).toMatchObject({ kind: "setup", itemId: "55", title: "Ana Lopez", link: "/case-setup?tab=setup&q=1234" });
+    expect(c).toMatchObject({ kind: "setup", itemId: "55", title: "Ana Lopez", link: "/case-setup?tab=setup&q=1234&item=55" });
     expect(reviewItem({ id: "r1", mycaseClientName: "Bo", amount: 250, invoiceNumber: "77" }).subtitle).toBe("Invoice 77 · $250.00");
     expect(dqItem("dq_ended", { id: "c1", name: "Cy", caseType: "U visa" }).subtitle).toBe("U visa");
     expect(reviewItem({ id: "r2", amount: -500 }).subtitle).toBe("−$500.00");
     expect(itemKey("setup", "55")).toBe("setup:55");
+  });
+});
+
+describe("assigned items and sharing out", () => {
+  test("items assigned to someone else leave the queue; yours stay", () => {
+    expect(hiddenFromQueue(null, "me")).toBe(false);
+    expect(hiddenFromQueue({ assigneeUid: "me" }, "me")).toBe(false);
+    expect(hiddenFromQueue({ assigneeUid: "bea" }, "me")).toBe(true);
+  });
+  test("split evenly, the person with the least open work first", () => {
+    const people = [{ uid: "bea" }, { uid: "ben" }];
+    const items = [1, 2, 3, 4, 5].map((n) => ({ itemId: n }));
+    const even = splitEvenly(items, people);
+    expect(even.get("bea").map((i) => i.itemId)).toEqual([1, 3, 5]);
+    expect(even.get("ben").map((i) => i.itemId)).toEqual([2, 4]);
+    const balanced = splitEvenly(items, people, { bea: 3 });
+    expect(balanced.get("ben").length).toBe(4);
+    expect(balanced.get("bea").length).toBe(1);
+    expect(splitEvenly(items, []).size).toBe(0);
   });
 });
 

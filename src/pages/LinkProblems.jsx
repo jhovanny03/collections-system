@@ -265,7 +265,7 @@ export default function LinkProblems({ search = "", assign = null, focus = "" })
   };
 
   const q = search.trim().toLowerCase();
-  const { unlinked, shared } = useMemo(() => {
+  const { unlinked: allUnlinked, shared: allShared } = useMemo(() => {
     const list = issues || [];
     const match = (txt) => !q || txt.toLowerCase().includes(q);
     const level = (u) => (u.candidates?.length ? { strong: 0, possible: 1, weak: 2 }[compare(u, u.candidates[0]).level] : 3);
@@ -275,6 +275,9 @@ export default function LinkProblems({ search = "", assign = null, focus = "" })
       shared: list.filter((i) => i.type === "shared" && match(`${i.caseName} ${(i.clients || []).map((c) => c.clientName).join(" ")}`)),
     };
   }, [issues, q]);
+  // Items assigned to someone else leave the list (they are in the assignment queue).
+  const unlinked = assign ? allUnlinked.filter((i) => assign.keep("link", i.id)) : allUnlinked;
+  const shared = assign ? allShared.filter((i) => assign.keep("link", i.id)) : allShared;
 
   if (issues === null) return <CircularProgress />;
   return (
@@ -285,10 +288,10 @@ export default function LinkProblems({ search = "", assign = null, focus = "" })
           <Chip key={k} label={l} onClick={() => setSub(k)} color={sub === k ? "primary" : "default"} variant={sub === k ? "filled" : "outlined"} sx={{ fontWeight: 800 }} />
         ))}
       </Stack>
-      {assign && <AssignBar a={assign} items={(sub === "unlinked" ? unlinked.slice(page * perPage, page * perPage + perPage) : shared).map(linkIssueItem)} />}
+      {assign && <AssignBar a={assign} items={(sub === "unlinked" ? allUnlinked : allShared).map(linkIssueItem)} />}
       {sub === "unlinked" ? (
         unlinked.length === 0 ? (
-          <Alert severity="success">Every open record is linked to a MyCase case.</Alert>
+          allUnlinked.length ? <Alert severity="info">Everything here is assigned. {assign?.lead ? "See the assignment queue above." : "Teammates have these."}</Alert> : <Alert severity="success">Every open record is linked to a MyCase case.</Alert>
         ) : (
           unlinked.slice(page * perPage, page * perPage + perPage).map((u) => (
             <UnlinkedCard key={u.id} u={u} assign={assign} busy={Object.keys(busy).some((k) => k.startsWith(u.id) && busy[k])}
@@ -304,7 +307,7 @@ export default function LinkProblems({ search = "", assign = null, focus = "" })
           ] : [])
         )
       ) : shared.length === 0 ? (
-        <Alert severity="success">No MyCase case has more than one record.</Alert>
+        allShared.length ? <Alert severity="info">Everything here is assigned. {assign?.lead ? "See the assignment queue above." : "Teammates have these."}</Alert> : <Alert severity="success">No MyCase case has more than one record.</Alert>
       ) : (
         shared.map((s) => (
           <SharedCard key={s.id} s={s} assign={assign} busy={busy} notes={notes}
