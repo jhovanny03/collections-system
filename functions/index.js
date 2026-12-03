@@ -110,7 +110,7 @@ function computeFollowUpItemForClient(clientDoc, anchorDate) {
   const client = clientDoc.data();
   // An initial payment that was refunded or never paid puts the client in "behind".
   const status = String(client.status || "active").toLowerCase();
-  const owed = status === "closed" ? 0 : unpaidInitialOf(client);
+  const owed = status === "closed" ? 0 : unpaidInitialOf(client, anchorDate);
   const initDate = client.initialPaymentDate ? toDate(client.initialPaymentDate) : null;
   if (owed <= 0.005 || !initDate || initDate > anchorDate) return item;
   if (item) {
@@ -187,8 +187,11 @@ function installmentPaymentsOf(client) {
 }
 
 /** Initial payment never paid or refunded (only knowable for clients rebuilt from MyCase). */
-function unpaidInitialOf(client) {
+function unpaidInitialOf(client, asOf = new Date()) {
   const roles = client.invoiceRoles || {};
+  // Pay in full with time to pay: not owed before payInFullDue (src/billing/ledger.js).
+  const due = client.payInFull && client.payInFullDue ? toDate(client.payInFullDue) : null;
+  if (due && asOf < new Date(due.getFullYear(), due.getMonth(), due.getDate() + 1)) return 0;
   if (!Object.values(roles).some((r) => r === "initial" || r === "full")) return 0;
   const paid = (client.payments || []).filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial" || roles[String(p.invoiceId)] === "full").reduce((s, p) => s + Number(p.amount || 0), 0);
   return Math.max(0, Number(client.initialPaymentAmount || 0) - paid);
@@ -1037,6 +1040,8 @@ exports.setupMyCaseCase = functions.runWith(CASE_SETUP_WARM).https.onCall(async 
       roles: (data && data.roles) || {},
       plans: (data && data.plans) || [],
       services: (data && data.services) || {},
+      waitingCertification: !!(data && data.waitingCertification),
+      fullDueDates: (data && data.fullDueDates) || {},
       by: email,
     });
   } catch (err) {
@@ -1064,6 +1069,7 @@ exports.retagMyCaseClient = functions.runWith(CASE_SETUP_WARM).https.onCall(asyn
       roles: (data && data.roles) || {},
       plans: (data && data.plans) || [],
       services: (data && data.services) || {},
+      fullDueDates: (data && data.fullDueDates) || {},
       by: email,
     });
   } catch (err) {

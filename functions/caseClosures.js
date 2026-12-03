@@ -84,8 +84,31 @@ async function syncCaseClosures(db, { caseIds = [], clientsByCaseId, all = false
     if (writes) await batch.commit();
     // (A client can get both a filed and a closure update: two updates to one doc in a
     // batch are applied in order, which is fine.)
+    // A case closed in MyCase leaves billing's queues too: "Existing clients to tag"
+    // (needsTagging) and its open MyCase Review items, which nobody needs to work anymore.
+    if (!dryRun) {
+      for (const s of snaps) {
+        if (!s.exists || String(s.data().status || "").toLowerCase() !== "closed") continue;
+        out.queuesCleared = (out.queuesCleared || 0) + (await clearClosedCaseQueues(db, s.id, s.data(), nowIso));
+      }
+    }
   }
   return out;
 }
 
-module.exports = { closureUpdate, filedUpdate, isFiledName, syncCaseClosures, CLOSED_BY: BY };
+/** Take a closed case off "Existing clients to tag" and close its open MyCase Review items. */
+async function clearClosedCaseQueues(db, caseId, caseDoc, nowIso) {
+  let n = 0;
+  if (caseDoc.needsTagging) {
+    await db.collection("mycaseCases").doc(String(caseId)).set({ needsTagging: false, taggingClearedBy: "case closed in MyCase", taggingClearedAt: nowIso }, { merge: true });
+    n++;
+  }
+  const open = await db.collection("mycasePaymentReview").where("caseId", "==", String(caseId)).where("status", "==", "open").get();
+  for (const d of open.docs) {
+    await d.ref.update({ status: "resolved", resolution: "case_closed", resolvedAt: nowIso, resolvedBy: BY });
+    n++;
+  }
+  return n;
+}
+
+module.exports = { closureUpdate, filedUpdate, isFiledName, syncCaseClosures, clearClosedCaseQueues, CLOSED_BY: BY };

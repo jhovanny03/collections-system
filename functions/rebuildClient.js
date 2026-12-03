@@ -63,7 +63,7 @@ function netReversals(payments) {
  * invoices: MyCase invoices of the case (mirror shape: id, number, total, status, ...)
  * payments: MyCase payment FEED rows of the case (id, amount, payment_date, status, invoice_id, ...)
  */
-function rebuildClient({ client, roles, invoices, payments, extraPlans = [], invoiceTotalAdjustment = 0, now = new Date() }) {
+function rebuildClient({ client, roles, invoices, payments, extraPlans = [], invoiceTotalAdjustment = 0, now = new Date(), fullDueDates = {} }) {
   const installments = invoices.filter((i) => roles[i.id] === "installment");
   const fullInvoices = invoices.filter((i) => roles[i.id] === "full");
   if (!installments.length && !fullInvoices.length) throw new Error("No installment invoice tagged; nothing to rebuild.");
@@ -74,9 +74,17 @@ function rebuildClient({ client, roles, invoices, payments, extraPlans = [], inv
   const sorted = installments.slice().sort((a, b) => String(a.invoiceDate || "").localeCompare(String(b.invoiceDate || "")));
   const primary = sorted[0];
   // Pay in full (no installment invoice): no monthly plan at all.
+  // The main plan keeps the client's current amount and start unless billing entered them
+  // on the tagging screen (then the schedule is rebuilt from what billing entered).
+  const given = primary ? extraPlans.find((x) => String(x.invoiceId) === String(primary.id)) : null;
+  const givenMonthly = given ? Number(given.monthlyAmount) : NaN;
+  const givenStart = given && /^\d{4}-\d{2}-\d{2}$/.test(given.startDate || "") ? given.startDate : null;
+  const mainMonthly = Number.isFinite(givenMonthly) && givenMonthly > 0 ? givenMonthly : currentMonthly(client);
+  const mainStart = givenStart || client.firstInstallmentDate || (primary && primary.dueDate) || null;
+  const mainChanged = !!primary && (mainMonthly !== currentMonthly(client) || mainStart !== (client.firstInstallmentDate || null));
   const plans = primary ? [{
     invoiceId: primary.id, invoiceNumber: primary.number || "", total: Number(primary.total || 0),
-    monthlyAmount: currentMonthly(client), startDate: client.firstInstallmentDate || primary.dueDate || null,
+    monthlyAmount: mainMonthly, startDate: mainStart,
   }] : [];
   for (const inv of sorted.slice(1)) {
     const p = extraPlans.find((x) => String(x.invoiceId) === String(inv.id)) || {};
@@ -93,9 +101,10 @@ function rebuildClient({ client, roles, invoices, payments, extraPlans = [], inv
     payments: [],
     invoiceRoles: { ...roles },
     plans,
-    installmentSchedule: client.installmentSchedule && client.installmentSchedule.length
+    installmentSchedule: client.installmentSchedule && client.installmentSchedule.length && !mainChanged
       ? client.installmentSchedule
       : scheduleForPlan(plans[0]),
+    ...(mainChanged ? { firstInstallmentDate: mainStart, expectedAnchor: null, installmentAmount: mainMonthly } : {}),
   };
   if (!primary) {
     // Pay in full: the fee (Pay in full + initial invoices) is owed once, like the initial
@@ -112,6 +121,10 @@ function rebuildClient({ client, roles, invoices, payments, extraPlans = [], inv
       installmentAmount: 0,
       installmentSchedule: [],
       payInFull: true,
+      // Time to pay the rest: billing's "balance due by", else the invoice's due date.
+      payInFullDue: owed.filter((i) => roles[i.id] === "full")
+        .map((i) => (/^\d{4}-\d{2}-\d{2}$/.test(fullDueDates[i.id] || "") ? fullDueDates[i.id] : i.dueDate))
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "")).sort().pop() || null,
     };
   }
 

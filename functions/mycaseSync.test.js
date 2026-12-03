@@ -405,3 +405,20 @@ test("buildSetupClient: Pay in full (no installment invoice) = the whole fee owe
   // Neither an installment nor a Pay in full invoice: still refused.
   assert.throws(() => buildSetupClient({ caseDoc, invoices: full, roles: { 50: "initial", 30: "other" } }), /Pay in full/);
 });
+
+test("buildSetupClient: U visa waiting for the certification can be set up with the initial payment only", () => {
+  const only = [inv({ id: "10", number: "#10", description: "IP", total: 3000, paid: 3000, invoiceDate: "2026-01-02" })];
+  const doc = buildSetupClient({ caseDoc, invoices: only, roles: { 10: "initial" }, by: "Arleen", now: new Date("2026-03-01T12:00:00Z"), waitingCertification: true,
+    payments: [mpay({ invoiceId: "10", amount: 3000, date: "2026-01-03" })] });
+  assert.deepEqual(doc.waitingCertification, { since: "2026-03-01", by: "Arleen" });
+  assert.deepEqual(doc.plans, []);
+  assert.equal(doc.firstInstallmentDate, null);
+  assert.equal(doc.initialPaymentAmount, 3000);
+  assert.equal(doc.awaitingPlan, false);
+});
+
+test("buildSetupClient: Pay in full keeps the date the rest is due (billing's, else the invoice's)", () => {
+  const full = [inv({ id: "50", number: "#50", total: 6000, paid: 2000, invoiceDate: "2026-01-02", dueDate: "2026-02-01" })];
+  assert.equal(buildSetupClient({ caseDoc, invoices: full, roles: { 50: "full" } }).payInFullDue, "2026-02-01");
+  assert.equal(buildSetupClient({ caseDoc, invoices: full, roles: { 50: "full" }, fullDueDates: { 50: "2026-04-30" } }).payInFullDue, "2026-04-30");
+});

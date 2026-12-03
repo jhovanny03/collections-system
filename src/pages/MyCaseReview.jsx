@@ -118,7 +118,7 @@ function ResolvedList() {
                 <Typography variant="body2" fontWeight={700}>
                   {outcomeOf(it)}{it.countedAs && it.resolution === "imported_on_retry" ? ` ${KIND[it.countedAs] || ""}` : ""}
                 </Typography>
-                {it.taggedAs && <Typography variant="caption" color="text.secondary" display="block">Invoice tagged: {it.taggedAs === "other" ? "Other (not counted)" : it.taggedAs === "installment" ? "monthly plan" : "initial payment"}{it.service ? ` · ${it.service}` : ""}</Typography>}
+                {it.taggedAs && <Typography variant="caption" color="text.secondary" display="block">Invoice tagged: {it.taggedAs === "other" ? "Other (not counted)" : it.taggedAs === "installment" ? "monthly plan" : it.taggedAs === "full" ? "pay in full" : "initial payment"}{it.service ? ` · ${it.service}` : ""}</Typography>}
                 {it.clientId && <Link component={RouterLink} to={`/client/${it.clientId}?tab=payments`} variant="caption">Open the client's payments</Link>}
               </TableCell>
               <TableCell>
@@ -257,7 +257,7 @@ function ReviewPanel({ it, busy, note, onAct }) {
     setErr("");
     if (role === "installment" && !(Number(plan.monthlyAmount) > 0)) return setErr("Enter the monthly amount.");
     if (role === "installment" && !plan.startDate) return setErr("Enter the first installment date.");
-    await onAct(it.id, "tag", role, role === "installment" ? { monthlyAmount: Number(plan.monthlyAmount), startDate: plan.startDate } : null, role === "other" ? null : svc);
+    await onAct(it.id, "tag", role, role === "installment" ? { monthlyAmount: Number(plan.monthlyAmount), startDate: plan.startDate } : role === "full" ? { startDate: plan.startDate } : null, role === "other" ? null : svc);
   };
 
   const Stat = ({ label, value, color }) => (
@@ -304,7 +304,7 @@ function ReviewPanel({ it, busy, note, onAct }) {
           <>
             <StepTitle n={1}>What is this invoice?</StepTitle>
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-              {[["initial", "Initial payment", "intake's down payment"], ["installment", "Monthly plan", "a plan of its own"], ["other", "Other", "not counted"]].map(([k, l, d]) => (
+              {[["initial", "Initial payment", "intake's down payment"], ["installment", "Monthly plan", "a plan of its own"], ["full", "Pay in full", "the whole fee at once, no plan"], ["other", "Other", "not counted"]].map(([k, l, d]) => (
                 <Choice key={k} on={role === k} label={l} sub={d} suggested={sug.role === k} onClick={() => setRole(k)} />
               ))}
             </Stack>
@@ -313,6 +313,16 @@ function ReviewPanel({ it, busy, note, onAct }) {
                 <StepTitle n={2}>Which service is it for?</StepTitle>
                 <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                   {SERVICES.map((s) => <Choice key={s} on={svc === s} label={s} suggested={sug.service === s} onClick={() => setSvc(s)} />)}
+                </Stack>
+              </>
+            )}
+            {role === "full" && (
+              <>
+                <StepTitle n={3}>Balance due by</StepTitle>
+                <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems={{ md: "center" }} sx={{ p: 1.5, borderRadius: 3, bgcolor: alpha(theme.palette.primary.main, 0.06) }}>
+                  <TextField size="small" label="Balance due by" type="date" value={plan.startDate} onChange={(e) => setPlan((p) => ({ ...p, startDate: e.target.value }))}
+                    InputLabelProps={{ shrink: true }} sx={{ bgcolor: "background.paper" }} />
+                  <Typography variant="caption" color="text.secondary">Paid part now and given time for the rest? The unpaid part counts as owed only after this date.</Typography>
                 </Stack>
               </>
             )}

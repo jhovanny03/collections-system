@@ -383,7 +383,7 @@ function splitName(full) {
  * legacy fields (invoiceTotal, firstInstallmentDate, installmentAmount). Every plan is
  * kept in plans[] for the multi-plan screens that come next.
  */
-function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, now = new Date() }) {
+function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, now = new Date(), waitingCertification = false, fullDueDates = {} }) {
   if (!caseDoc) throw new Error("Case not found in the MyCase mirror.");
   const active = invoices.filter((i) => i.status !== "draft");
   if (!active.length) throw new Error("This case has no invoices to set up.");
@@ -396,7 +396,9 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
   }
   const installments = active.filter((i) => cleanRoles[i.id] === "installment");
   const fullInvoices = active.filter((i) => cleanRoles[i.id] === "full");
-  if (!installments.length && !fullInvoices.length) {
+  // A U visa client waiting for the certification may have only the initial payment: the
+  // monthly plan is added once the certification arrives (src/billing/ledger.js).
+  if (!installments.length && !fullInvoices.length && !waitingCertification) {
     throw new Error("Mark at least one invoice as the installment invoice, or as Pay in full.");
   }
 
@@ -423,6 +425,31 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
   const initialPaymentDate = initialDateFor(initialInvoices, payments);
 
   const iso = now.toISOString();
+  const waitingFields = waitingCertification ? { waitingCertification: { since: iso.slice(0, 10), by: by || "Case Setup" } } : {};
+  if (!primary && !fullInvoices.length) {
+    // U visa, waiting for the certification: the initial payment only; no plan yet.
+    return {
+      ...baseClientFields(caseDoc, caseTypeFromMyCase(caseDoc.practiceArea), iso),
+      invoiceTotal: initialTotal,
+      initialPaymentAmount: initialTotal,
+      initialPaymentDate,
+      firstInstallmentDate: null,
+      installmentAmount: 0,
+      installmentSchedule: [],
+      invoiceUpdatedAt: iso,
+      invoiceUpdatedBy: by || "Case Setup",
+      invoiceRoles: cleanRoles,
+      plans: [],
+      ...waitingFields,
+      awaitingPlan: false,
+      source: "mycase",
+      setupBy: by || null,
+      setupAt: iso,
+    };
+  }
+  // Pay in full with time to pay: the latest "balance due by" billing set (else the invoice's
+  // due date in MyCase). The unpaid part is owed only after it (src/billing/ledger.js).
+  const fullDue = fullInvoices.map((i) => (isYMD(fullDueDates[i.id]) ? fullDueDates[i.id] : i.dueDate)).filter(isYMD).sort().pop() || null;
   if (!primary) {
     // Pay in full, no monthly plan: the whole fee is owed once (Initial payments page while
     // unpaid); no installment is ever due.
@@ -439,6 +466,8 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
       invoiceRoles: cleanRoles,
       plans: [],
       payInFull: true,
+      payInFullDue: fullDue,
+      ...waitingFields,
       awaitingPlan: false,
       source: "mycase",
       setupBy: by || null,
@@ -460,6 +489,7 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
 
     invoiceRoles: cleanRoles,
     plans: cleanPlans,
+    ...waitingFields,
     awaitingPlan: false,
     source: "mycase",
     setupBy: by || null,

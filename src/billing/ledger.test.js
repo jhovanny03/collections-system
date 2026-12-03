@@ -116,3 +116,13 @@ describe("U visa: waiting for the certification", () => {
     expect(notWaiting.owedNow).toBe(2500); // Feb-Jun, 5 x $500
   });
 });
+
+describe("Pay in full with time to pay the rest", () => {
+  const c = { status: "active", payInFull: true, payInFullDue: "2026-04-30", invoiceTotal: 6000, initialPaymentAmount: 6000, initialPaymentDate: "2026-01-02",
+    invoiceRoles: { 50: "full" }, payments: [{ amount: 2000, date: "2026-01-03", kind: "initial", invoiceId: "50" }] };
+  test("the unpaid part is not owed before the due date, and is after it", () => {
+    expect(clientPosition(c, new Date(2026, 3, 20)).initialOwed).toBe(0);
+    expect(clientPosition(c, new Date(2026, 4, 2)).initialOwed).toBe(4000);
+    expect(clientPosition(c, new Date(2026, 4, 2)).owedNow).toBe(0); // never a monthly installment
+  });
+});

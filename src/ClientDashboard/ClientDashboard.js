@@ -133,7 +133,7 @@ function ClientDashboard() {
               {client.paymentHold?.active && <Chip size="small" label="On hold" color="warning" />}
               {client.awaitingPlan && <Chip size="small" label="Waiting for a plan" color="info" />}
               {client.waitingCertification?.since && <Chip size="small" label={`Waiting for U visa certification since ${client.waitingCertification.since}`} color="info" />}
-              {client.payInFull && <Chip size="small" label="Pay in full" color="success" variant="outlined" />}
+              {client.payInFull && <Chip size="small" label={client.payInFullDue ? `Pay in full · rest due by ${client.payInFullDue}` : "Pay in full"} color="success" variant="outlined" />}
               {row?.planEnded && <Chip size="small" label="Plan ended, still owes" color="error" />}
               {row?.needsContact && <Chip size="small" label={row.lastContact ? "No contact in 30+ days" : "Never contacted"} color="error" variant="outlined" />}
               {client.callStats?.missedCallback && <Chip size="small" label="Called us, missed: call back" color="secondary" />}

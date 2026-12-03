@@ -5,7 +5,7 @@
 // record and imports the case's payment history from MyCase.
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  Alert, Box, Button, Card, Chip, CircularProgress, LinearProgress, Dialog, DialogActions, DialogContent,
+  Alert, Box, Button, Card, Checkbox, Chip, CircularProgress, FormControlLabel, LinearProgress, Dialog, DialogActions, DialogContent,
   DialogTitle, InputAdornment, Link, MenuItem, Paper, Select, Stack, TablePagination, TextField, Typography,
 } from "@mui/material";
 import { collection, doc, getCountFromServer, getDoc, getDocs, onSnapshot, query, where } from "firebase/firestore";
@@ -121,6 +121,13 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
           r[inv.id] = known[inv.id] || suggestRole(inv) || byAmount;
           const kp = knownPlans.get(String(inv.id));
           p[inv.id] = { monthlyAmount: kp ? String(kp.monthlyAmount || "") : "", startDate: (kp && kp.startDate) || inv.dueDate || "", adjustments: [] };
+          // Retag: an invoice that becomes the main plan starts from the client's current plan.
+          if (retag && existing && !kp) {
+            const sched = existing.installmentSchedule || [];
+            const cur = Number(existing.installmentAmount || 0) || Number((sched.find((s) => s.start <= (existing.firstInstallmentDate || "") && (existing.firstInstallmentDate || "") <= s.end) || sched[0] || {}).amount || 0);
+            p[inv.id].monthlyAmount = cur ? String(cur) : "";
+            p[inv.id].startDate = existing.firstInstallmentDate || inv.dueDate || "";
+          }
           sv[inv.id] = knownServices[inv.id] || "Main case";
         }
         setRoles(r);
@@ -142,12 +149,16 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
     setSaving(true);
     setError("");
     try {
-      const installmentIds = Object.keys(roles).filter((id) => roles[id] === "installment" && id !== primaryId);
+      // Every installment invoice, the main plan included (retag: its amount and start can change).
+      const installmentIds = Object.keys(roles).filter((id) => roles[id] === "installment");
       const fn = httpsCallable(getFunctions(app), retag ? "retagMyCaseClient" : "setupMyCaseCase", { timeout: 300000 });
       const { data } = await fn({
         caseId: kase.id,
         roles,
         services,
+        ...(retag ? {} : { waitingCertification: uvisa }),
+        // Pay in full: the date the client has to pay the rest by (defaults to the due date).
+        fullDueDates: Object.fromEntries(Object.keys(roles).filter((id) => roles[id] === "full").map((id) => [id, plans[id]?.startDate || ""])),
         plans: installmentIds.map((id) => ({
           invoiceId: id,
           monthlyAmount: Number(plans[id]?.monthlyAmount),
@@ -174,6 +185,8 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
   };
 
   const setPlan = (id, field, value) => setPlans((p) => ({ ...p, [id]: { ...p[id], [field]: value } }));
+  // U visa: set up with the initial payment only; the plan starts after the certification.
+  const [uvisa, setUvisa] = useState(false);
 
   return (
     <Dialog open onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
@@ -197,6 +210,12 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
         </Typography>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
         {!retag && <CaseTypeLine kase={kase} />}
+        {!retag && (
+          <FormControlLabel sx={{ mb: 1.5, alignItems: "flex-start" }}
+            control={<Checkbox checked={uvisa} onChange={(e) => setUvisa(e.target.checked)} sx={{ pt: 0.25 }} />}
+            label={<Box><Typography variant="body2" fontWeight={800}>U visa: waiting for the certification</Typography>
+              <Typography variant="caption" color="text.secondary">Tag the initial payment invoice only; no installment invoice is needed yet. Nothing is due until billing records the certification on the client page.</Typography></Box>} />
+        )}
         {kase.flatFee > 0 && (
           <Typography variant="body2" sx={{ mb: 2 }}>
             MyCase flat fee: <b>{money(kase.flatFee)}</b>
@@ -231,11 +250,22 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
                 </Stack>
                 {roles[inv.id] === "installment" && inv.id === primaryId && (
                   <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                    Main plan: keeps this client&apos;s current settings
-                    {client?.firstInstallmentDate ? ` (from ${client.firstInstallmentDate})` : ""}.
+                    Main plan: filled in with this client&apos;s current plan
+                    {client?.firstInstallmentDate ? ` (from ${client.firstInstallmentDate})` : ""}. Change them if they are wrong.
                   </Typography>
                 )}
-                {roles[inv.id] === "installment" && inv.id !== primaryId && (
+                {roles[inv.id] === "full" && (
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }} sx={{ mt: 1.5 }}>
+                    <TextField size="small" label="Balance due by" type="date"
+                      value={plans[inv.id]?.startDate ?? ""}
+                      onChange={(e) => setPlan(inv.id, "startDate", e.target.value)}
+                      InputLabelProps={{ shrink: true }} />
+                    <Typography variant="caption" color="text.secondary">
+                      If the client paid part and was given time for the rest, the unpaid part counts as owed only after this date.
+                    </Typography>
+                  </Stack>
+                )}
+                {roles[inv.id] === "installment" && (
                   <Stack direction={{ xs: "column", sm: "row" }} spacing={2} sx={{ mt: 1.5 }}>
                     <TextField size="small" label="Monthly amount" type="number"
                       value={plans[inv.id]?.monthlyAmount ?? ""}

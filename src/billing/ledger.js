@@ -146,8 +146,11 @@ export function planLedger(c, asOf = new Date(), cutoff = asOf) {
  * Initial payment not (or no longer) paid. Only knowable for clients rebuilt from MyCase,
  * whose payments are tagged by invoice: e.g. MyCase refunded the initial payment.
  */
-export function unpaidInitial(c) {
+export function unpaidInitial(c, asOf = new Date()) {
   const roles = c.invoiceRoles || {};
+  // Pay in full with time to pay (payInFullDue): the unpaid part is not owed before that day.
+  const due = c.payInFull && c.payInFullDue ? parseDate(c.payInFullDue) : null;
+  if (due && asOf < new Date(due.getFullYear(), due.getMonth(), due.getDate() + 1)) return 0;
   if (!Object.values(roles).some((r) => r === "initial" || r === "full")) return 0;
   const paid = (c.payments || [])
     .filter((p) => p.kind === "initial" || roles[String(p.invoiceId)] === "initial" || roles[String(p.invoiceId)] === "full")
@@ -164,7 +167,7 @@ export function clientPosition(client, asOf = new Date()) {
   let planEnded = false;
   // An initial payment never paid (or refunded) is the intake team's (Initial payments
   // page): reported as initialOwed, not counted in what the plans say is owed.
-  const initialOwed = String(client.status || "").toLowerCase() === "closed" ? 0 : unpaidInitial(client);
+  const initialOwed = String(client.status || "").toLowerCase() === "closed" ? 0 : unpaidInitial(client, asOf);
   for (const v of planViews(client)) {
     const { months, balance: b } = planLedger(v, asOf);
     balance += b;

@@ -6,7 +6,7 @@ import {
   TextField,
   Button,
   IconButton,
-  Modal,
+  Dialog,
   Alert,
   Snackbar,
   Slide,
@@ -57,6 +57,11 @@ export default function InstallmentSettings({ client, setClient }) {
     const parsedAmount = parseFloat(amount);
     const parsedDuration = parseInt(duration);
 
+    const y = Number(String(startDate).slice(0, 4));
+    if (startDate && (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || y < 2015 || y > 2040)) {
+      setError("Check the start date: the year must be between 2015 and 2040.");
+      return;
+    }
     if (!parsedAmount || !startDate || !parsedDuration) {
       setError("All fields are required.");
       return;
@@ -99,7 +104,8 @@ export default function InstallmentSettings({ client, setClient }) {
   const handleEdit = (index) => {
     const item = client.installmentSchedule[index];
     setAmount(item.amount);
-    setStartDate(item.start);
+    // The date box only shows a plain YYYY-MM-DD value.
+    setStartDate(String(item.start || "").slice(0, 10));
     setDuration(
       Math.max(
         1,
@@ -180,20 +186,10 @@ export default function InstallmentSettings({ client, setClient }) {
         Add Installment Schedule
       </Button>
 
-      <Modal open={modalOpen} onClose={() => setModalOpen(false)}>
-        <Box
-          sx={{
-            position: "absolute",
-            top: "50%",
-            left: "50%",
-            transform: "translate(-50%, -50%)",
-            width: 340,
-            bgcolor: "background.paper",
-            borderRadius: 2,
-            boxShadow: 24,
-            p: 4,
-          }}
-        >
+      {/* A standard dialog (as on every other form): the browser's date picker opens
+          above it; the old free-floating modal could cover it in some browsers. */}
+      <Dialog open={modalOpen} onClose={() => setModalOpen(false)} maxWidth="xs" fullWidth>
+        <Box sx={{ p: 3 }}>
           <Box
             display="flex"
             justifyContent="space-between"
@@ -230,6 +226,9 @@ export default function InstallmentSettings({ client, setClient }) {
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
             InputLabelProps={{ shrink: true }}
+            // A 4-digit year only (the browser allows up to 6, which saved "20225-02-15").
+            inputProps={{ min: "2015-01-01", max: "2040-12-31" }}
+            helperText="Pick it on the calendar, or type month / day / year."
             sx={{ mb: 2 }}
           />
 
@@ -258,7 +257,7 @@ export default function InstallmentSettings({ client, setClient }) {
             Save
           </Button>
         </Box>
-      </Modal>
+      </Dialog>
 
       <Snackbar
         open={success}

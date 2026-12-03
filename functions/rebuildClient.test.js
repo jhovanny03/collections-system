@@ -168,3 +168,15 @@ test("rebuildClient: an existing client retagged as Pay in full has no plan; its
   assert.equal(r.client.payments.length, 1);
   assert.equal(r.client.payments[0].kind, "initial");
 });
+
+test("rebuildClient: billing can set the main plan's monthly amount and start when retagging", () => {
+  const r = rebuildClient({ client, roles: { 10: "initial", 20: "installment", 30: "other", 40: "other" }, invoices, payments,
+    extraPlans: [{ invoiceId: "20", monthlyAmount: 600, startDate: "2026-03-15" }] });
+  assert.equal(r.client.plans[0].monthlyAmount, 600);
+  assert.equal(r.client.firstInstallmentDate, "2026-03-15");
+  assert.equal(r.client.installmentSchedule[0].amount, 600); // schedule rebuilt from what billing entered
+  // Nothing entered: the client's current plan stays as it was.
+  const same = rebuildClient({ client, roles: { 10: "initial", 20: "installment", 30: "other", 40: "other" }, invoices, payments });
+  assert.equal(same.client.plans[0].monthlyAmount, 450);
+  assert.deepEqual(same.client.installmentSchedule, client.installmentSchedule);
+});

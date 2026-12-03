@@ -573,7 +573,7 @@ async function retryCaseReviews(db, caseId) {
  * a client created from intake that is waiting for its plan, it adds the plan to that
  * record. Either way the case's payment history is imported under the invoice tags.
  */
-async function setupCase(db, { caseId, roles, plans, by, services = {} }) {
+async function setupCase(db, { caseId, roles, plans, by, services = {}, waitingCertification = false, fullDueDates = {} }) {
   const store = createFirestoreStore(db);
   const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
   const caseSnap = await caseRef.get();
@@ -583,7 +583,7 @@ async function setupCase(db, { caseId, roles, plans, by, services = {} }) {
   if (tracked.length && !waiting) throw new Error("This case already has a Collections record.");
 
   const { invoices, payments } = await caseData(db, caseId);
-  const built = withServices(buildSetupClient({ caseDoc: caseSnap.data(), invoices, roles, plans, payments, by }), services);
+  const built = withServices(buildSetupClient({ caseDoc: caseSnap.data(), invoices, roles, plans, payments, by, waitingCertification, fullDueDates }), services);
 
   let client;
   if (waiting) {
@@ -672,7 +672,7 @@ async function writeRebuild(db, clientId, result) {
  * Billing tags every invoice of an EXISTING client's case (and enters the amount for any
  * extra installment plan); the client's payment history is rebuilt from the MyCase mirror.
  */
-async function retagCase(db, { caseId, roles, plans, by, services = {} }) {
+async function retagCase(db, { caseId, roles, plans, by, services = {}, fullDueDates = {} }) {
   assertRebuildDatabase(db);
   const { rebuildClient } = require("./rebuildClient");
   const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
@@ -696,7 +696,7 @@ async function retagCase(db, { caseId, roles, plans, by, services = {} }) {
 
   const result = rebuildClient({
     client: { id: clientId, ...clientSnap.data(), mycaseCaseId: String(caseId) },
-    roles: cleanRoles, invoices, payments, extraPlans: plans || [],
+    roles: cleanRoles, invoices, payments, extraPlans: plans || [], fullDueDates,
   });
   result.client = withServices(result.client, services);
   result.client.invoiceUpdatedAt = new Date().toISOString();
@@ -800,6 +800,24 @@ async function tagReviewItem(db, reviewId, role, byEmail, plan, service = null) 
     if (!invSnap.exists) throw new Error("This invoice is not in the MyCase mirror yet; try again after the next sync.");
     updates.plans = plansWithNewInvoice(client, invSnap.data(), { ...(plan || {}), service });
     if (updates.plans.length === 1) Object.assign(updates, firstPlanFields(client, updates.plans[0]));
+  }
+  if (role === "full") {
+    // Pay in full: this invoice's total is owed once, like the initial payment. A client
+    // with no monthly plan becomes a Pay in full client (no plan to wait for).
+    const invSnap = await db.collection(MIRROR.invoices).doc(String(invoiceId)).get();
+    if (!invSnap.exists) throw new Error("This invoice is not in the MyCase mirror yet; try again after the next sync.");
+    const total = Math.round(Number(invSnap.data().total || 0) * 100) / 100;
+    const wasCounted = ["initial", "full"].includes(roles[String(invoiceId)]);
+    if (!wasCounted) {
+      updates.invoiceTotal = Math.round((Number(client.invoiceTotal || 0) + total) * 100) / 100;
+      updates.initialPaymentAmount = Math.round((Number(client.initialPaymentAmount || 0) + total) * 100) / 100;
+    }
+    if (!(client.plans || []).length) {
+      Object.assign(updates, { payInFull: true, awaitingPlan: false });
+      const due = (plan && plan.startDate) || invSnap.data().dueDate || null;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(due || "")) updates.payInFullDue = due;
+      if (!client.initialPaymentDate && invSnap.data().invoiceDate) updates.initialPaymentDate = invSnap.data().invoiceDate;
+    }
   }
   await db.collection("clients").doc(client.id).update(updates);
   if (updates.awaitingPlan === false) {
