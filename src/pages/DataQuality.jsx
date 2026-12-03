@@ -19,7 +19,7 @@ import { useWorkQueue } from "../data/WorkQueueProvider";
 import { useAuth } from "../auth/useAuth";
 import { getActor } from "../auth/actor";
 import { money, monthLabel } from "../billing/portfolio";
-import { confirmedEntry, STANDARD_MONTHLY } from "../billing/dataQuality";
+import { confirmedEntry, STANDARD_MONTHLY, MISMATCH_REASONS } from "../billing/dataQuality";
 import { PageHeader, Section, StatCard, Tiles, Empty } from "../ui/kit";
 import CloseCheckTab from "./dataQuality/CloseCheckTab";
 
@@ -66,6 +66,15 @@ export default function DataQuality() {
   const unpaired = useMemo(() => rows.filter((r) => r.servicesMissingPlan && r.status !== "closed"), [rows]);
   const closing = useMemo(() => rows.filter((r) => r.closeCheck && !r.closeCheck.dismissed), [rows]);
   const closingMain = closing.filter((r) => r.closeCheck.group === "termination" || r.closeCheck.group === "close");
+  // Balance here differs from what MyCase says the case still owes (functions/portfolioSnapshot.js).
+  const mismatch = useMemo(() => rows.filter((r) => r.mycaseCheck && r.status !== "closed").sort((a, b) => Math.abs(b.mycaseCheck.diff) - Math.abs(a.mycaseCheck.diff)), [rows]);
+  const [why, setWhy] = useState("all");
+  const mismatchBy = useMemo(() => {
+    const m = {};
+    mismatch.forEach((r) => { m[r.mycaseCheck.reason] = m[r.mycaseCheck.reason] || []; m[r.mycaseCheck.reason].push(r); });
+    return m;
+  }, [mismatch]);
+  const mismatchShown = why === "all" ? mismatch : mismatchBy[why] || [];
   const less = steady.filter((r) => r.steadyPay.amount < r.steadyPay.expected);
   const more = steady.filter((r) => r.steadyPay.amount > r.steadyPay.expected);
   const shown = side === "less" ? less : more;
@@ -120,6 +129,7 @@ export default function DataQuality() {
 
       <Tiles min={200} sx={{ mb: 2.5 }}>
         <StatCard label="Monthly amount to confirm" value={open.length} sub={`${steady.filter((r) => r.amountDue > 0).length} of them show as owing`} tone={open.length ? "warn" : "good"} onClick={() => setTab("amounts")} />
+        <StatCard label="Doesn't match MyCase" value={mismatch.length} sub={`MyCase ${money(mismatch.reduce((s, r) => s + r.mycaseCheck.diff, 0))} ${mismatch.reduce((s, r) => s + r.mycaseCheck.diff, 0) >= 0 ? "higher" : "lower"} in total`} tone={mismatch.length ? "bad" : "good"} onClick={() => setTab("mycase")} />
         <StatCard label="Plan ended, still owes" value={ended.length} sub={money(ended.reduce((s, r) => s + r.amountDue, 0))} tone="bad" onClick={() => setTab("ended")} />
         <StatCard label="Services without a plan" value={unpaired.length} sub="initial tagged, monthly plan missing" tone={unpaired.length ? "warn" : "good"} onClick={() => setTab("services")} />
         <StatCard label="Termination & closing" value={closingMain.length} sub={`${closing.filter((r) => r.closeCheck.group === "termination").length} possible terminations · ${closing.filter((r) => r.closeCheck.group === "close").length} to close`} tone={closingMain.length ? "bad" : "good"} onClick={() => setTab("closing")} />
@@ -128,6 +138,7 @@ export default function DataQuality() {
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab value="amounts" label={`Monthly amount to confirm (${open.length})`} />
+        <Tab value="mycase" label={`Doesn't match MyCase (${mismatch.length})`} />
         <Tab value="ended" label={`Plan ended, still owes (${ended.length})`} />
         <Tab value="services" label={`Services without a plan (${unpaired.length})`} />
         <Tab value="closing" label={`Termination & closing (${closing.length})`} />
@@ -245,6 +256,57 @@ export default function DataQuality() {
                   ))}
                 </TableBody>
               </Table>
+            </TableContainer>
+          )}
+        </Section>
+      )}
+
+      {tab === "mycase" && (
+        <Section
+          title="Balance doesn't match MyCase"
+          subtitle="What each client still owes here (balance left on the plan + any initial payment still owed) compared with the case's open balance in MyCase (unpaid invoices). Checked every hour with the MyCase sync. The reason is the most likely cause; the fix says where to correct it."
+          action={<Button size="small" onClick={() => downloadCsv("doesnt-match-mycase.csv", ["Client", "Case", "Reason", "Here", "MyCase", "Difference (MyCase - here)", "Fix"], mismatchShown.map((r) => [r.name, r.caseTitle || "", MISMATCH_REASONS[r.mycaseCheck.reason] || r.mycaseCheck.reason, r.mycaseCheck.ours, r.mycaseCheck.mycase, r.mycaseCheck.diff, r.mycaseCheck.fix]))}>Download CSV</Button>}
+          pad={false}
+        >
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ px: 2, pb: 1.5 }}>
+            <Chip clickable color={why === "all" ? "primary" : "default"} variant={why === "all" ? "filled" : "outlined"} onClick={() => setWhy("all")} label={`All · ${mismatch.length}`} />
+            {Object.entries(MISMATCH_REASONS).filter(([k]) => mismatchBy[k]).map(([k, label]) => (
+              <Chip key={k} clickable color={why === k ? "primary" : "default"} variant={why === k ? "filled" : "outlined"} onClick={() => setWhy(k)}
+                label={`${label} · ${mismatchBy[k].length} · ${money(Math.abs(mismatchBy[k].reduce((s, r) => s + r.mycaseCheck.diff, 0)))}`} />
+            ))}
+          </Stack>
+          {mismatchShown.length === 0 ? (
+            <Empty title="Every balance matches MyCase" />
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Client</TableCell>
+                    <TableCell>Reason</TableCell>
+                    <TableCell align="right">Here</TableCell>
+                    <TableCell align="right">MyCase</TableCell>
+                    <TableCell align="right">Difference</TableCell>
+                    <TableCell>Fix</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {mismatchShown.slice(0, 300).map((r) => (
+                    <TableRow key={r.id} hover>
+                      <TableCell>
+                        <MuiLink component={RouterLink} to={`/client/${r.id}`} fontWeight={700} underline="hover">{r.name}</MuiLink>
+                        <Typography variant="caption" color="text.secondary" display="block" noWrap sx={{ maxWidth: 320 }}>{r.caseTitle}</Typography>
+                      </TableCell>
+                      <TableCell><Chip size="small" variant="outlined" color={r.mycaseCheck.reason === "lower" ? "info" : "warning"} label={MISMATCH_REASONS[r.mycaseCheck.reason] || r.mycaseCheck.reason} /></TableCell>
+                      <TableCell align="right">{money(r.mycaseCheck.ours)}</TableCell>
+                      <TableCell align="right">{money(r.mycaseCheck.mycase)}</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 800, color: r.mycaseCheck.diff > 0 ? "error.main" : "info.main" }}>{r.mycaseCheck.diff > 0 ? "+" : "−"}{money(Math.abs(r.mycaseCheck.diff))}</TableCell>
+                      <TableCell><Typography variant="caption" color="text.secondary">{r.mycaseCheck.fix}</Typography></TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {mismatchShown.length > 300 && <Typography variant="caption" color="text.secondary" sx={{ display: "block", p: 1.5 }}>Showing the 300 biggest differences; the CSV has all {mismatchShown.length}.</Typography>}
             </TableContainer>
           )}
         </Section>

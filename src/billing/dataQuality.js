@@ -111,6 +111,50 @@ export function servicesMissingPlan(c) {
   return [...out];
 }
 
+/**
+ * Does the client's balance here match what MyCase says the case still owes?
+ *   ours    = balance left on the plan + any initial payment still owed (row fields)
+ *   mycase  = the case's open balance in MyCase (unpaid invoices, synced every hour)
+ * Returns null when they match (within $1) or MyCase has no balance for the case;
+ * otherwise { ours, mycase, diff (MyCase − ours), reason, fix }. The reason is the most
+ * likely cause, from how the record was set up (CFO report check, 12/02/2026).
+ */
+export function mycaseMismatch(c, row, caseDoc) {
+  if (!c || !row || !caseDoc || caseDoc.openBalance == null) return null;
+  const ours = Math.round((Number(row.balance || 0) + Number(row.initialOwed || 0)) * 100) / 100;
+  const mycase = Math.round(Number(caseDoc.openBalance || 0) * 100) / 100;
+  const diff = Math.round((mycase - ours) * 100) / 100;
+  if (Math.abs(diff) <= 1) return null;
+  const rebuild = (c.rebuild && c.rebuild.status) || "";
+  let reason;
+  let fix;
+  if (rebuild === "needs_tagging") {
+    reason = "untagged";
+    fix = "Tag this client's invoices on Case Setup (Existing clients to tag).";
+  } else if (rebuild === "shared_case") {
+    reason = "shared";
+    fix = "Two records share this MyCase case: keep one on Case Setup (Link problems).";
+  } else if (c.source === "mycase" && diff < 0) {
+    reason = "notInvoiced";
+    fix = "New client: MyCase is waiting for the remaining-balance invoice (welcome call).";
+  } else if (diff > 0) {
+    reason = "newInvoice";
+    fix = "MyCase has invoices not in this plan (a new service or a new plan): tag them on Fix invoices & plans.";
+  } else {
+    reason = "lower";
+    fix = "MyCase shows less than here: check for a payment, credit or write-off not in the plan.";
+  }
+  return { ours, mycase, diff, reason, fix };
+}
+
+export const MISMATCH_REASONS = {
+  untagged: "Invoices not tagged yet",
+  newInvoice: "New MyCase invoice not in the plan",
+  notInvoiced: "Balance invoice not created yet",
+  shared: "Two records on one case",
+  lower: "MyCase shows less",
+};
+
 /** The schedule entry that records a confirmed monthly amount from `fromYm` on. */
 export const confirmedEntry = (amount, fromYm, by) => ({
   amount: Number(amount),

@@ -48,7 +48,7 @@ function computeSnapshot(clientDocs, now = new Date(), { listMonths = new Map(),
   const byId = new Map(clients.map((c) => [c.id, c]));
   rows.forEach((r) => Object.assign(r, extras(byId.get(r.id) || {})));
   // Data quality page: steady payments that differ from the plan, and why ended plans owe.
-  const { steadyPayment, planEndedReason, servicesMissingPlan } = require("./shared/billing/dataQuality");
+  const { steadyPayment, planEndedReason, servicesMissingPlan, mycaseMismatch } = require("./shared/billing/dataQuality");
   rows.forEach((r) => {
     const c = byId.get(r.id);
     if (!c || r.status === "closed") return;
@@ -58,6 +58,11 @@ function computeSnapshot(clientDocs, now = new Date(), { listMonths = new Map(),
       if (r.planEnded) r.endedReason = planEndedReason(c, now);
       const missing = servicesMissingPlan(c);
       if (missing.length) r.servicesMissingPlan = missing;
+      // "Doesn't match MyCase": balance here vs the case's open balance in MyCase.
+      if (!c.mycaseExcluded) {
+        const mm = mycaseMismatch(c, r, cases.get(String(caseOf(c) || "")));
+        if (mm) r.mycaseCheck = mm;
+      }
     } catch (e) {
       /* a malformed plan is left for the other checks */
     }
@@ -234,7 +239,7 @@ async function refreshPortfolio(db, { now = new Date(), by = "system" } = {}) {
   const moneyBack = new Map();
   const aiTags = new Map();
   try {
-    (await db.collection("mycaseCases").select("name", "status", "caseStage", "closedDate", "practiceArea", "openedDate", "setupGroup").get()).forEach((d) => cases.set(d.id, d.data()));
+    (await db.collection("mycaseCases").select("name", "status", "caseStage", "closedDate", "practiceArea", "openedDate", "setupGroup", "openBalance").get()).forEach((d) => cases.set(d.id, d.data()));
     const { moneyBackByCase } = require("./shared/billing/closeCheck");
     const neg = (await db.collection("mycasePayments").where("amount", "<", 0).select("caseId", "amount", "type", "status", "date").get()).docs.map((d) => d.data());
     moneyBackByCase(neg).forEach((v, k) => moneyBack.set(k, v));

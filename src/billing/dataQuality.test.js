@@ -1,4 +1,4 @@
-import { steadyPayment, planEndedReason, expectedAmount, confirmedEntry, servicesMissingPlan } from "./dataQuality";
+import { steadyPayment, planEndedReason, expectedAmount, confirmedEntry, servicesMissingPlan, mycaseMismatch } from "./dataQuality";
 import { clientPosition } from "./ledger";
 
 const nov20 = new Date(2026, 10, 20, 12);
@@ -50,5 +50,26 @@ describe("data quality", () => {
   test("why a plan ended owing", () => {
     expect(planEndedReason({ ...base, payments: pays(["02", "03"], 350) }, nov20)).toBe("quiet");
     expect(planEndedReason({ ...base, payments: pays(["10", "11"], 500) }, nov20)).toBe("default");
+  });
+});
+
+describe("mycaseMismatch (balance here vs MyCase's open balance)", () => {
+  const row = (balance, initialOwed = 0) => ({ balance, initialOwed });
+  test("matching balances (within $1) are not flagged", () => {
+    expect(mycaseMismatch({ rebuild: { status: "rebuilt" } }, row(7000), { openBalance: 7000.5 })).toBeNull();
+    expect(mycaseMismatch({}, row(7000), {})).toBeNull(); // MyCase balance not known
+  });
+  test("a client still to tag: MyCase has the newer invoices", () => {
+    const m = mycaseMismatch({ rebuild: { status: "needs_tagging" } }, row(0), { openBalance: 17450 });
+    expect(m).toMatchObject({ ours: 0, mycase: 17450, diff: 17450, reason: "untagged" });
+  });
+  test("a rebuilt client with a new invoice since, and the initial still owed counts here", () => {
+    expect(mycaseMismatch({ rebuild: { status: "rebuilt" } }, row(0), { openBalance: 10000 }).reason).toBe("newInvoice");
+    expect(mycaseMismatch({ rebuild: { status: "rebuilt" } }, row(4000, 1000), { openBalance: 5000 })).toBeNull();
+  });
+  test("a new intake client before the remaining-balance invoice, two records on a case, MyCase lower", () => {
+    expect(mycaseMismatch({ source: "mycase" }, row(10350), { openBalance: 4500 }).reason).toBe("notInvoiced");
+    expect(mycaseMismatch({ rebuild: { status: "shared_case" } }, row(0), { openBalance: 6500 }).reason).toBe("shared");
+    expect(mycaseMismatch({ rebuild: { status: "rebuilt" } }, row(1500), { openBalance: 0 }).reason).toBe("lower");
   });
 });
