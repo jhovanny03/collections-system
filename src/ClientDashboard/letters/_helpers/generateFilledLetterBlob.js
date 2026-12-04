@@ -1,7 +1,8 @@
 // src/ClientDashboard/letters/_helpers/generateFilledLetterBlob.js
+// Fills a Word template's {fields}. (docxtemplater 3.67 refuses the old xmlParser option:
+// "Unexpected properties: xmlParser", so letters could not be made.)
 import PizZip from "pizzip";
 import Docxtemplater from "docxtemplater";
-import { DOMParser } from "@xmldom/xmldom";
 
 export async function generateFilledLetterBlob(templateBuffer, values) {
   const zip = new PizZip(templateBuffer);
@@ -9,9 +10,7 @@ export async function generateFilledLetterBlob(templateBuffer, values) {
     paragraphLoop: true,
     linebreaks: true,
     parser: (tag) => ({ get: (scope) => scope[tag] }),
-    xmlParser: new DOMParser(),
   });
-  doc.setData(values);
-  doc.render();
+  doc.render(values);
   return doc.getZip().generate({ type: "blob" });
 }

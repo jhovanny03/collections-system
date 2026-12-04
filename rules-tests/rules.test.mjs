@@ -253,3 +253,15 @@ test("a role nobody saved and no original role is a Viewer", async () => {
   await assertFails(updateDoc(doc(odd, "clients", "c1"), { firstName: "X" }));
 });
 
+test("terminations: attorneys submit their own, billing works them, viewers neither", async () => {
+  await seedRoles();
+  const t = (uid) => ({ clientId: "c1", clientName: "A B", reason: "Non-payment", status: "open", submittedBy: { uid, name: "X" } });
+  await assertSucceeds(setDoc(doc(atty(), "terminations", "t1"), t("atty")));
+  await assertSucceeds(getDoc(doc(atty(), "terminations", "t1")));
+  await assertFails(setDoc(doc(atty(), "terminations", "t2"), t("someone-else")));
+  await assertFails(setDoc(doc(atty(), "terminations", "t3"), { ...t("atty"), status: "done" }));
+  await assertFails(updateDoc(doc(atty(), "terminations", "t1"), { status: "done" }));
+  await assertFails(setDoc(doc(viewer(), "terminations", "t4"), t("viewer")));
+  await assertSucceeds(updateDoc(doc(coll(), "terminations", "t1"), { "steps.contacted": { how: "Call", at: "2026-12-03" } }));
+  await assertSucceeds(setDoc(doc(as("lead", "lead@rahmanlawpllc.com"), "terminations", "t5"), t("lead")));
+});

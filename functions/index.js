@@ -1097,3 +1097,25 @@ if (process.env.FUNCTIONS_UNIT_TEST === "1") {
   module.exports._test = { agingTotals, computeFollowUpItemForClient, resolutionFor, generateCohort, overwriteCohortItems, applyMyCasePayments, promiseOutcome };
 }
 
+/* Terminations: the work done on a client's MyCase case (billable time entries and
+   expenses), for the refund. For people who work terminations or change billing data. */
+exports.terminationWorkDone = functions
+  .runWith({ timeoutSeconds: 60, secrets: ["MYCASE_FEED_TOKEN"] })
+  .https.onCall(async (data, context) => {
+    const email = (await hasCap(context, "terminates")) || (await hasCap(context, "writes"));
+    if (!email) throw new functions.https.HttpsError("permission-denied", "Terminations access required.");
+    const clientId = String((data && data.clientId) || "");
+    if (!clientId || clientId.includes("/")) throw new functions.https.HttpsError("invalid-argument", "clientId required.");
+    const { caseIdOf, fetchCaseWork } = require("./terminations");
+    const snap = await appDb().doc(`clients/${clientId}`).get();
+    if (!snap.exists) throw new functions.https.HttpsError("not-found", "Client not found.");
+    const caseId = caseIdOf(snap.data());
+    if (!caseId) throw new functions.https.HttpsError("failed-precondition", "This client has no MyCase case link.");
+    try {
+      return await fetchCaseWork({ baseUrl: MYCASE_FEED_URL.value(), token: MYCASE_FEED_TOKEN.value(), caseId });
+    } catch (e) {
+      if (e.code === "unavailable") throw new functions.https.HttpsError("unavailable", e.message);
+      console.error("terminationWorkDone", e);
+      throw new functions.https.HttpsError("internal", "Could not read the work done from MyCase.");
+    }
+  });

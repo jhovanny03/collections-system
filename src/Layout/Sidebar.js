@@ -14,6 +14,7 @@ import AccountBalanceWalletRounded from "@mui/icons-material/AccountBalanceWalle
 import PlaylistAddCheckRounded from "@mui/icons-material/PlaylistAddCheckRounded";
 import RuleRounded from "@mui/icons-material/RuleRounded";
 import FactCheckRounded from "@mui/icons-material/FactCheckRounded";
+import PersonOffRounded from "@mui/icons-material/PersonOffRounded";
 import InsightsRounded from "@mui/icons-material/InsightsRounded";
 import GroupsRounded from "@mui/icons-material/GroupsRounded";
 import AssignmentIndRounded from "@mui/icons-material/AssignmentIndRounded";
@@ -56,6 +57,7 @@ function useSections() {
         { section: "casesetup", text: "Case Setup", icon: <PlaylistAddCheckRounded />, to: "/case-setup", badge: counts.caseSetupTotal, hint: "New MyCase cases, plans to set and links to fix" },
         { section: "review", text: "MyCase Review", icon: <RuleRounded />, to: "/mycase-review", badge: counts.reviewOpen, hint: "MyCase payments the sync could not place on its own" },
         { section: "dataquality", text: "Data quality", icon: <FactCheckRounded />, to: "/data-quality", badge: counts.dataQuality, hint: "Monthly amounts to confirm, plans that ended owing, queues to clear" },
+        { section: "terminations", text: "Terminations", icon: <PersonOffRounded />, to: "/terminations", hint: "Clients attorneys are terminating: refund, letter, case packet" },
         ...(FEATURES.createClient ? [{ section: "casesetup", text: "Create client", icon: <PersonAddAlt1Rounded />, to: "/create-client" }] : []),
       ]),
     },

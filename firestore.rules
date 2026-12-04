@@ -111,6 +111,20 @@ service cloud.firestore {
       allow delete: if admin() && roleId != 'master';
     }
 
+    /* ------------------------------- terminations ------------------------------- */
+    // Attorneys (roles with the "terminates" switch) submit a termination; billing (who
+    // change billing data) works it through the steps by the rule at the end.
+    function terminates() {
+      return active() && cap('terminates', ['editor', 'lead', 'admin', 'master']);
+    }
+    match /terminations/{id} {
+      allow read: if reader();
+      allow create: if terminates()
+        && request.resource.data.status == 'open'
+        && request.resource.data.clientId is string
+        && request.resource.data.submittedBy.uid == request.auth.uid;
+    }
+
     /* ---------------------------------- tasks ---------------------------------- */
     // Work a team lead assigns from Case Setup, MyCase Review and Data quality
     // (src/tasks/). Leads and up see, create, reassign and remove every task. The billing

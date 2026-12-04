@@ -28,6 +28,7 @@ import PromisedPayments from "./pages/PromisedPayments";
 import FailedPayments from "./pages/FailedPayments";
 import InitialPayments from "./pages/InitialPayments";
 import DataQuality from "./pages/DataQuality";
+import Terminations from "./pages/Terminations";
 import FollowUps from "./ClientFollowUps/FollowUps.jsx";
 import Home from "./Dashboard/Home";
 import UserManagement from "./admin/UserManagement.jsx";
@@ -242,6 +243,7 @@ function ThemeAndRoutes() {
                             </SectionRoute>
                           }
                         />
+                        <Route path="/terminations" element={<SectionRoute section="terminations"><Terminations /></SectionRoute>} />
                         <Route
                           path="/my-tasks"
                           element={
