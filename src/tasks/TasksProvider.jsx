@@ -19,7 +19,7 @@ const TasksContext = createContext({ mine: [], teamOpen: [], members: [], openBy
 const EMPTY = [];
 
 export function TasksProvider({ children }) {
-  const { user, isEditorOrHigher, isLeadOrHigher } = useAuth();
+  const { user, isEditorOrHigher, isLeadOrHigher, roles } = useAuth();
   const { rows, ready: rowsReady } = useBook();
   const uid = user?.uid;
   const canWork = !!uid && isEditorOrHigher();
@@ -54,12 +54,12 @@ export function TasksProvider({ children }) {
       .then((s) => setMembers(
         s.docs
           .map((d) => ({ uid: d.id, ...d.data() }))
-          .filter((u) => !u.disabled && isEditorOrHigherFn(u))
+          .filter((u) => !u.disabled && isEditorOrHigherFn(u, roles))
           .map((u) => ({ uid: u.uid, name: displayNameOf(u), email: (u.email || "").toLowerCase(), role: u.role, photo: u.profileImageURL || "" }))
           .sort((a, b) => a.name.localeCompare(b.name))
       ))
       .catch((e) => console.warn("Team members not loaded:", e.message));
-  }, [lead]);
+  }, [lead, roles]);
 
   // Auto-close: whatever this person may close (a lead: everyone's open tasks).
   const watch = lead ? teamOpen : mine;

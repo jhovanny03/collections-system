@@ -33,47 +33,37 @@ export const DRAWER_W = 248;
 export const COLLAPSED_W = 68;
 
 function useSections() {
-  const { isEditorOrHigher, isLeadOrHigher, canManageUsers } = useAuth();
+  const { canSee } = useAuth();
   const { counts } = useWorkQueue();
   const { mine } = useTasks();
+  const keep = (items) => items.filter((i) => canSee(i.section));
   const s = [
     {
       title: null,
-      items: [
-        { text: "Home", icon: <SpaceDashboardRounded />, to: "/dashboard", hint: "Today at a glance and what needs attention" },
-        { text: "Clients", icon: <PeopleAltRounded />, to: "/clients", match: ["/clients", "/client/"], hint: "Search clients and open their profile" },
-      ],
+      items: keep([
+        { section: "home", text: "Home", icon: <SpaceDashboardRounded />, to: "/dashboard", hint: "Today at a glance and what needs attention" },
+        { section: "clients", text: "Clients", icon: <PeopleAltRounded />, to: "/clients", match: ["/clients", "/client/"], hint: "Search clients and open their profile" },
+      ]),
     },
-  ];
-  if (isEditorOrHigher()) {
-    s.push({
+    {
       title: "Work",
-      items: [
-        { text: "My tasks", icon: <AssignmentIndRounded />, to: "/my-tasks", badge: mine.length, hint: "Work your team lead assigned to you" },
-        { text: "Follow-ups", icon: <PhoneInTalkRounded />, to: "/follow-ups", badge: counts.followUpsOpen, hint: "Clients who missed this month's payment" },
-        { text: "Promised payments", icon: <EventAvailableRounded />, to: "/promised-payments", badge: counts.promisesToday, hint: "Promises due today and coming up" },
-        { text: "Failed payments", icon: <CreditCardOffRounded />, to: "/failed-payments", badge: counts.failedOpen, hint: "Payments MyCase couldn't charge this month, not paid since" },
-        { text: "Initial payments", icon: <AccountBalanceWalletRounded />, to: "/initial-payments", badge: counts.initialOpen, hint: "Initial payments not paid in full in MyCase" },
-        { text: "Case Setup", icon: <PlaylistAddCheckRounded />, to: "/case-setup", badge: counts.caseSetupTotal, hint: "New MyCase cases, plans to set and links to fix" },
-        { text: "MyCase Review", icon: <RuleRounded />, to: "/mycase-review", badge: counts.reviewOpen, hint: "MyCase payments the sync could not place on its own" },
-        { text: "Data quality", icon: <FactCheckRounded />, to: "/data-quality", badge: counts.dataQuality, hint: "Monthly amounts to confirm, plans that ended owing, queues to clear" },
-        ...(FEATURES.createClient ? [{ text: "Create client", icon: <PersonAddAlt1Rounded />, to: "/create-client" }] : []),
-      ],
-    });
-  }
-  s.push({
-    title: "Insights",
-    items: [
-      { text: "Reports", icon: <InsightsRounded />, to: "/reports", hint: "Past due, collections, payments, MyCase" },
-    ],
-  });
-  if (isLeadOrHigher()) {
-    s.push({ title: "Team", items: [{ text: "Team performance", icon: <GroupsRounded />, to: "/team", hint: "How each team member is doing" }] });
-  }
-  if (canManageUsers()) {
-    s.push({ title: "Admin", items: [{ text: "Users & roles", icon: <ManageAccountsRounded />, to: "/admin/users", match: ["/admin", "/register"], hint: "Add people and set what they can do" }] });
-  }
-  return s;
+      items: keep([
+        { section: "tasks", text: "My tasks", icon: <AssignmentIndRounded />, to: "/my-tasks", badge: mine.length, hint: "Work your team lead assigned to you" },
+        { section: "followups", text: "Follow-ups", icon: <PhoneInTalkRounded />, to: "/follow-ups", badge: counts.followUpsOpen, hint: "Clients who missed this month's payment" },
+        { section: "promises", text: "Promised payments", icon: <EventAvailableRounded />, to: "/promised-payments", badge: counts.promisesToday, hint: "Promises due today and coming up" },
+        { section: "failed", text: "Failed payments", icon: <CreditCardOffRounded />, to: "/failed-payments", badge: counts.failedOpen, hint: "Payments MyCase couldn't charge this month, not paid since" },
+        { section: "initial", text: "Initial payments", icon: <AccountBalanceWalletRounded />, to: "/initial-payments", badge: counts.initialOpen, hint: "Initial payments not paid in full in MyCase" },
+        { section: "casesetup", text: "Case Setup", icon: <PlaylistAddCheckRounded />, to: "/case-setup", badge: counts.caseSetupTotal, hint: "New MyCase cases, plans to set and links to fix" },
+        { section: "review", text: "MyCase Review", icon: <RuleRounded />, to: "/mycase-review", badge: counts.reviewOpen, hint: "MyCase payments the sync could not place on its own" },
+        { section: "dataquality", text: "Data quality", icon: <FactCheckRounded />, to: "/data-quality", badge: counts.dataQuality, hint: "Monthly amounts to confirm, plans that ended owing, queues to clear" },
+        ...(FEATURES.createClient ? [{ section: "casesetup", text: "Create client", icon: <PersonAddAlt1Rounded />, to: "/create-client" }] : []),
+      ]),
+    },
+    { title: "Insights", items: keep([{ section: "reports", text: "Reports", icon: <InsightsRounded />, to: "/reports", hint: "Past due, collections, payments, MyCase" }]) },
+    { title: "Team", items: keep([{ section: "team", text: "Team performance", icon: <GroupsRounded />, to: "/team", hint: "How each team member is doing" }]) },
+    { title: "Admin", items: keep([{ section: "users", text: "Users & roles", icon: <ManageAccountsRounded />, to: "/admin/users", match: ["/admin", "/register"], hint: "Invite people, make roles and set what each can see" }]) },
+  ];
+  return s.filter((g) => g.items.length);
 }
 
 /* ------------------------------ liquid glass ------------------------------

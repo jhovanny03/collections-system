@@ -870,31 +870,46 @@ function requireFirmAccount(context) {
   return email;
 }
 
-async function requireEditor(context) {
+// Roles (same as firestore.rules and src/auth/sections.js): a role saved on Users & roles
+// (roles/{id}) carries switches (writes, assigns, manages, terminates); the original roles
+// with no saved role keep their old meaning. Disabled accounts get nothing; the owner, all.
+const ORIGINAL_CAPS = {
+  writes: ["editor", "lead", "admin", "master"],
+  assigns: ["lead", "admin", "master"],
+  manages: ["admin", "master"],
+  terminates: ["editor", "lead", "admin", "master"],
+};
+async function hasCap(context, cap) {
   const email = requireFirmAccount(context);
-  let allowed = email === MASTER_EMAIL;
-  if (!allowed) {
-    const prof = (await appDb().doc(`users/${context.auth.uid}`).get()).data() || {};
-    // Same roles as src/auth/permissions.js: editor and above; disabled accounts never.
-    allowed = prof.disabled !== true && ["editor", "lead", "admin", "master"].includes(String(prof.role || "").toLowerCase());
+  if (email === MASTER_EMAIL) return email;
+  const prof = (await appDb().doc(`users/${context.auth.uid}`).get()).data() || {};
+  if (prof.disabled === true) return null;
+  const role = String(prof.role || "basic").toLowerCase();
+  if (role !== "master") {
+    const saved = await appDb().doc(`roles/${role}`).get();
+    if (saved.exists) return saved.data()[cap] === true ? email : null;
   }
-  if (!allowed) {
-    throw new functions.https.HttpsError("permission-denied", "Editor access required.");
-  }
+  return ORIGINAL_CAPS[cap].includes(role) ? email : null;
+}
+
+async function requireEditor(context) {
+  const email = await hasCap(context, "writes");
+  if (!email) throw new functions.https.HttpsError("permission-denied", "Editor access required.");
   return email;
 }
 
 async function requireAdmin(context) {
-  const email = requireFirmAccount(context);
-  if (email === MASTER_EMAIL) return email;
-  const prof = (await appDb().doc(`users/${context.auth.uid}`).get()).data() || {};
-  if (prof.disabled === true || !["admin", "master"].includes(String(prof.role || "").toLowerCase())) {
-    throw new functions.https.HttpsError("permission-denied", "Admins only.");
-  }
+  const email = await hasCap(context, "manages");
+  if (!email) throw new functions.https.HttpsError("permission-denied", "Admins only.");
   return email;
 }
 
 const USER_ROLES = ["basic", "editor", "lead", "admin"];
+async function knownRole(role) {
+  if (USER_ROLES.includes(role)) return true;
+  if (!/^[a-z0-9-]{2,40}$/.test(role) || role === "master") return false;
+  return (await appDb().doc(`roles/${role}`).get()).exists;
+}
 
 /**
  * Users & roles: add a person. Creates the sign-in account and the profile, and returns
@@ -908,7 +923,7 @@ exports.inviteUser = functions.https.onCall(async (data, context) => {
   const role = String((data && data.role) || "basic").toLowerCase();
   if (!/^\S+@\S+\.\S+$/.test(email)) throw new functions.https.HttpsError("invalid-argument", "Enter a valid email.");
   if (!email.endsWith(`@${COMPANY_DOMAIN}`)) throw new functions.https.HttpsError("invalid-argument", `Only @${COMPANY_DOMAIN} emails can be added.`);
-  if (!USER_ROLES.includes(role)) throw new functions.https.HttpsError("invalid-argument", "Unknown role.");
+  if (!(await knownRole(role))) throw new functions.https.HttpsError("invalid-argument", "Unknown role.");
   let user;
   try {
     // No password: people sign in with their firm Google account, which takes over this
@@ -1081,3 +1096,4 @@ exports.retagMyCaseClient = functions.runWith(CASE_SETUP_WARM).https.onCall(asyn
 if (process.env.FUNCTIONS_UNIT_TEST === "1") {
   module.exports._test = { agingTotals, computeFollowUpItemForClient, resolutionFor, generateCohort, overwriteCohortItems, applyMyCasePayments, promiseOutcome };
 }
+

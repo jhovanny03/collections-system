@@ -6,7 +6,7 @@ import { onAuthStateChanged } from "firebase/auth";
 import { authService, isFirmEmail } from "../services/authService";
 import { auth, db, IS_LOCAL_DEMO } from "../firebase";
 import { demoSignIn } from "../dev/localDemo";
-import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, setDoc, serverTimestamp } from "firebase/firestore";
 import {
   BYPASS_EMAIL,
   roleOf,
@@ -18,6 +18,9 @@ import {
   isEditorOrHigher as isEditorOrHigherFn,
   isLeadOrHigher as isLeadOrHigherFn,
   canManageUsers as canManageUsersFn,
+  canSee as canSeeFn,
+  canEdit as canEditFn,
+  roleLabel as roleLabelFn,
 } from "./permissions";
 import { setActor } from "./actor";
 
@@ -35,6 +38,10 @@ const AuthContext = createContext({
   isEditorOrHigher: () => false,
   isLeadOrHigher: () => false,
   canManageUsers: () => false,
+  canSee: () => false,
+  canEdit: () => false,
+  roleLabel: (id) => id,
+  roles: {},
 });
 
 export function AuthProvider({ children }) {
@@ -44,6 +51,17 @@ export function AuthProvider({ children }) {
   const [disabledNotice, setDisabledNotice] = useState(false);
   // Set when a non-firm account is signed in (any sign-in method): it is signed out.
   const [domainNotice, setDomainNotice] = useState(false);
+  // Roles made or changed on Users & roles (roles/{id}), live: a change applies at once.
+  const [roles, setRoles] = useState({});
+  const signedIn = !!(user && user.uid);
+  useEffect(() => {
+    if (!signedIn) return setRoles({});
+    return onSnapshot(
+      collection(db, "roles"),
+      (snap) => setRoles(Object.fromEntries(snap.docs.map((d) => [d.id, d.data()]))),
+      () => setRoles({})
+    );
+  }, [signedIn]);
 
   const register = useCallback((email, password) => authService.register(email, password), []);
   const login = useCallback((email, password) => {
@@ -139,11 +157,16 @@ export function AuthProvider({ children }) {
       isAdmin: () => isAdminFn(user),
       isEditor: () => isEditorFn(user),
       isBasic: () => isBasicFn(user),
-      isEditorOrHigher: () => isEditorOrHigherFn(user),
-      isLeadOrHigher: () => isLeadOrHigherFn(user),
-      canManageUsers: () => canManageUsersFn(user),
+      isEditorOrHigher: () => isEditorOrHigherFn(user, roles),
+      isLeadOrHigher: () => isLeadOrHigherFn(user, roles),
+      canManageUsers: () => canManageUsersFn(user, roles),
+      // Section access (src/auth/sections.js): "clients", "followups", "terminations"...
+      canSee: (section) => canSeeFn(user, section, roles),
+      canEdit: (section) => canEditFn(user, section, roles),
+      roleLabel: (id) => roleLabelFn(id, roles),
+      roles,
     }),
-    [user, loading, disabledNotice, domainNotice, register, login, logout, loginWithGoogle]
+    [user, loading, disabledNotice, domainNotice, register, login, logout, loginWithGoogle, roles]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -31,6 +31,7 @@ import DataQuality from "./pages/DataQuality";
 import FollowUps from "./ClientFollowUps/FollowUps.jsx";
 import Home from "./Dashboard/Home";
 import UserManagement from "./admin/UserManagement.jsx";
+import SectionRoute from "./auth/SectionRoute";
 import ReportsPage from "./Reports/ReportsPage";
 import TeamPerformance from "./Team/TeamPerformance";
 
@@ -47,9 +48,6 @@ import ForgotPassword from "./pages/ForgotPassword";
 import { AuthProvider } from "./auth/AuthProvider";
 import PrivateRoute from "./auth/PrivateRoute";
 import { useAuth } from "./auth/useAuth";
-import AdminRoute from "./auth/AdminRoute";
-import EditorRoute from "./auth/EditorRoute";
-import LeadRoute from "./auth/LeadRoute";
 
 const MODE_KEY = "color_mode_v1";
 
@@ -196,16 +194,16 @@ function ThemeAndRoutes() {
                     <Layout mode={mode} toggleColorMode={toggleColorMode}>
                       <Routes>
                         <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                        <Route path="/dashboard" element={<Home />} />
-                        <Route path="/clients" element={<ClientList />} />
-                        <Route path="/client/:clientId" element={<ClientDashboard />} />
+                        <Route path="/dashboard" element={<SectionRoute section="home"><Home /></SectionRoute>} />
+                        <Route path="/clients" element={<SectionRoute section="clients"><ClientList /></SectionRoute>} />
+                        <Route path="/client/:clientId" element={<SectionRoute section="clients"><ClientDashboard /></SectionRoute>} />
                         <Route
                           path="/create-client"
                           element={
                             FEATURES.createClient ? (
-                              <EditorRoute>
+                              <SectionRoute section="casesetup">
                                 <CreateClient />
-                              </EditorRoute>
+                              </SectionRoute>
                             ) : (
                               // In the MyCase rebuild, new clients come from Case Setup.
                               <Navigate to="/case-setup" replace />
@@ -215,65 +213,65 @@ function ThemeAndRoutes() {
                         <Route
                           path="/promised-payments"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="promises">
                               <PromisedPayments />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/failed-payments"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="failed">
                               <FailedPayments />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/initial-payments"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="initial">
                               <InitialPayments />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/data-quality"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="dataquality">
                               <DataQuality />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/my-tasks"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="tasks">
                               <MyTasks />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/follow-ups"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="followups">
                               <FollowUps />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/case-setup"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="casesetup">
                               <CaseSetup />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route
                           path="/mycase-review"
                           element={
-                            <EditorRoute>
+                            <SectionRoute section="review">
                               <MyCaseReview />
-                            </EditorRoute>
+                            </SectionRoute>
                           }
                         />
                         <Route path="/profile" element={<Profile />} />
@@ -288,20 +286,20 @@ function ThemeAndRoutes() {
                         <Route
                           path="/admin/users"
                           element={
-                            <AdminRoute>
+                            <SectionRoute section="users">
                               <UserManagement />
-                            </AdminRoute>
+                            </SectionRoute>
                           }
                         />
 
-                        <Route path="/reports" element={<ReportsPage />} />
+                        <Route path="/reports" element={<SectionRoute section="reports"><ReportsPage /></SectionRoute>} />
                         <Route path="/level10" element={<Navigate to="/reports" replace />} />
                         <Route
                           path="/team"
                           element={
-                            <LeadRoute>
+                            <SectionRoute section="team">
                               <TeamPerformance />
-                            </LeadRoute>
+                            </SectionRoute>
                           }
                         />
 

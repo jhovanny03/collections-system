@@ -1,12 +1,13 @@
 // src/dev/localDemo.js
 // Local demo only (src/firebase.js IS_LOCAL_DEMO, docs/LOCAL-DEMO.md): made-up people the
 // app signs in as automatically, in the Auth emulator. scripts/demo-seed.js creates them.
-// Switch person with ?as=lead | billing | billing2 | viewer (remembered in this browser).
+// Switch person with ?as=admin | lead | billing | billing2 | viewer (remembered in this browser).
 import { signInWithEmailAndPassword, signOut } from "firebase/auth";
 import { auth } from "../firebase";
 
 export const DEMO_PASSWORD = "local-demo-only"; // emulator accounts only
 export const DEMO_PEOPLE = {
+  admin: { email: "demo.admin@rahmanlawpllc.com", label: "Ada Admin (admin)" },
   lead: { email: "demo.lead@rahmanlawpllc.com", label: "Dana Lead (team lead)" },
   billing: { email: "demo.billing@rahmanlawpllc.com", label: "Bea Billing (billing team)" },
   billing2: { email: "demo.billing2@rahmanlawpllc.com", label: "Ben Billing (billing team)" },

@@ -16,7 +16,6 @@ import ManageAccountsRounded from "@mui/icons-material/ManageAccountsRounded";
 import { useLocation, useNavigate, matchPath } from "react-router-dom";
 import Sidebar, { GlassBackdrop, glass, GUTTER } from "./Sidebar";
 import { useAuth } from "../auth/useAuth";
-import { ROLE_LABELS } from "../auth/permissions";
 import { useBook } from "../data/BookProvider";
 import { useWorkQueue } from "../data/WorkQueueProvider";
 import { BRAND } from "../theme/brand";
@@ -63,7 +62,7 @@ export default function Layout({ children, mode, toggleColorMode }) {
   const theme = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout, isEditorOrHigher, canManageUsers } = useAuth();
+  const { user, logout, isEditorOrHigher, canManageUsers, roleLabel } = useAuth();
   // Prepared rows (name, case title, status, promise): no download of every client.
   const { rows: clients } = useBook();
   const { counts } = useWorkQueue();
@@ -222,7 +221,7 @@ export default function Layout({ children, mode, toggleColorMode }) {
           <Box sx={{ px: 2, py: 1 }}>
             <Typography fontWeight={800}>{user?.name || user?.email}</Typography>
             <Typography variant="caption" color="text.secondary" display="block">{user?.email}</Typography>
-            <Chip size="small" label={ROLE_LABELS[user?.role] || user?.role} sx={{ mt: 0.75 }} />
+            <Chip size="small" label={roleLabel(user?.role)} sx={{ mt: 0.75 }} />
           </Box>
           <Divider />
           <MenuItem onClick={() => { setAccountEl(null); navigate("/profile"); }}>

@@ -187,3 +187,69 @@ test("the owner can do anything with users, even if their stored role was change
   await assertSucceeds(updateDoc(doc(owner(), "users", "admin"), { role: "master" }));
   await assertSucceeds(updateDoc(doc(owner(), "clients", "c1"), { firstName: "Ana M" }));
 });
+
+/* ------------------------------ roles made in the app ----------------------------- */
+// Users & roles → Roles saves roles/{id} with switches (src/auth/sections.js capsOf).
+const seedRoles = () => env.withSecurityRulesDisabled(async (ctx) => {
+  const db = ctx.firestore();
+  await setDoc(doc(db, "roles", "attorney"), { name: "Attorney", access: { clients: "view", terminations: "edit" }, writes: false, assigns: false, manages: false, terminates: true });
+  await setDoc(doc(db, "roles", "collector"), { name: "Collector", access: { followups: "edit" }, writes: true, assigns: false, manages: false });
+  await setDoc(doc(db, "roles", "editor"), { name: "Billing team", access: { clients: "view" }, writes: false, assigns: false, manages: false });
+  await setDoc(doc(db, "users", "atty"), { email: "atty@rahmanlawpllc.com", role: "attorney" });
+  await setDoc(doc(db, "users", "coll"), { email: "coll@rahmanlawpllc.com", role: "collector" });
+});
+const atty = () => as("atty", "atty@rahmanlawpllc.com");
+const coll = () => as("coll", "coll@rahmanlawpllc.com");
+
+test("a custom role with no billing edit reads but does not write billing data", async () => {
+  await seedRoles();
+  await assertSucceeds(getDoc(doc(atty(), "clients", "c1")));
+  await assertFails(updateDoc(doc(atty(), "clients", "c1"), { firstName: "X" }));
+  await assertFails(getDocs(collection(atty(), "tasks")));
+});
+test("a custom role with billing edit writes billing data, not users, roles or tasks", async () => {
+  await seedRoles();
+  await assertSucceeds(updateDoc(doc(coll(), "clients", "c1"), { firstName: "Ana C" }));
+  await assertFails(updateDoc(doc(coll(), "users", "viewer"), { role: "editor" }));
+  await assertFails(setDoc(doc(coll(), "roles", "collector"), { name: "Boss", access: {}, manages: true }));
+  await assertFails(setDoc(doc(coll(), "tasks", "t9"), { assigneeUid: "coll", assignedByUid: "coll", status: "open" }));
+});
+test("a saved original role overrides its old meaning (billing team made read only)", async () => {
+  await seedRoles();
+  await assertFails(updateDoc(doc(billing(), "clients", "c1"), { firstName: "X" }));
+  await assertSucceeds(updateDoc(doc(lead(), "clients", "c1"), { firstName: "Ana L" }));
+});
+test("admins make, change and delete roles; nobody saves the Owner role", async () => {
+  await assertSucceeds(setDoc(doc(admin(), "roles", "attorney"), { name: "Attorney", access: { clients: "view" }, writes: false }));
+  await assertSucceeds(updateDoc(doc(admin(), "roles", "attorney"), { name: "Attorneys" }));
+  await assertFails(setDoc(doc(admin(), "roles", "master"), { name: "Owner", access: {} }));
+  await assertFails(setDoc(doc(owner(), "roles", "master"), { name: "Owner", access: {} }));
+  await assertFails(setDoc(doc(admin(), "roles", "noname"), { name: "", access: {} }));
+  await assertSucceeds(deleteDoc(doc(admin(), "roles", "attorney")));
+  await assertFails(setDoc(doc(lead(), "roles", "x"), { name: "X", access: {} }));
+  await assertFails(setDoc(doc(viewer(), "roles", "x"), { name: "X", access: {} }));
+  await assertSucceeds(getDoc(doc(viewer(), "roles", "x")));
+});
+test("admins give people a saved role, never an unknown one", async () => {
+  await seedRoles();
+  await assertSucceeds(updateDoc(doc(admin(), "users", "viewer"), { role: "attorney" }));
+  await assertFails(updateDoc(doc(admin(), "users", "viewer"), { role: "ghost" }));
+});
+test("a custom role that manages users can manage people and roles", async () => {
+  await seedRoles();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "roles", "office"), { name: "Office manager", access: { users: "edit" }, writes: false, manages: true });
+    await setDoc(doc(ctx.firestore(), "users", "om"), { email: "om@rahmanlawpllc.com", role: "office" });
+  });
+  const om = as("om", "om@rahmanlawpllc.com");
+  await assertSucceeds(updateDoc(doc(om, "users", "viewer"), { role: "attorney" }));
+  await assertFails(updateDoc(doc(om, "users", "viewer"), { role: "master" }));
+  await assertFails(updateDoc(doc(om, "clients", "c1"), { firstName: "X" }));
+});
+test("a role nobody saved and no original role is a Viewer", async () => {
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "users", "odd"), { email: "odd@rahmanlawpllc.com", role: "ghost" }));
+  const odd = as("odd", "odd@rahmanlawpllc.com");
+  await assertSucceeds(getDoc(doc(odd, "clients", "c1")));
+  await assertFails(updateDoc(doc(odd, "clients", "c1"), { firstName: "X" }));
+});
+

@@ -22,6 +22,7 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
 const monthsAgo = (n, day = 15) => { const d = new Date(); d.setMonth(d.getMonth() - n, day); return ymd(d); };
 
 const PEOPLE = [
+  { uid: "demo-admin", email: "demo.admin@rahmanlawpllc.com", firstName: "Ada", lastName: "Admin", role: "admin" },
   { uid: "demo-lead", email: "demo.lead@rahmanlawpllc.com", firstName: "Dana", lastName: "Lead", role: "lead" },
   { uid: "demo-billing", email: "demo.billing@rahmanlawpllc.com", firstName: "Bea", lastName: "Billing", role: "editor" },
   { uid: "demo-billing2", email: "demo.billing2@rahmanlawpllc.com", firstName: "Ben", lastName: "Billing", role: "editor" },

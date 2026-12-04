@@ -1,11 +1,14 @@
 rules_version = '2';
 // Collections security rules (12/02/2026). Same rules for "(default)" and "mycase-rebuild".
 //
-// Who can do what (roles as in src/auth/permissions.js, lowest to highest):
-//   basic (Viewer)       read everything; change only their own name / phone / photo
-//   editor (Billing)     + write clients, payments, follow-ups, promises, Case Setup data
-//   lead (Team lead)     same as editor, + assign tasks to the billing team (tasks)
-//   admin, master        + manage users (roles, disabling); only master can make a master
+// Who can do what. A person's role (users/{uid}.role) is one of the original roles or a role
+// made on Users & roles (roles/{id}, src/auth/sections.js). A saved role carries switches:
+//   writes   change clients, payments, follow-ups, promises, Case Setup data
+//   assigns  assign tasks to the billing team (tasks)
+//   manages  manage people and roles (users, roles); only the owner can make an owner
+// The original roles with no saved role use their old meaning:
+//   basic (Viewer) read only · editor (Billing) writes · lead + assigns · admin + manages.
+// Everyone signed in reads everything except tasks (and changes only their own name/photo).
 // Only signed-in @rahmanlawpllc.com Google accounts get in, and a disabled account gets
 // nothing (except the owner, who can never be locked out). Nobody can raise their own role.
 // The Cloud Functions use the Admin SDK and are not affected by these rules.
@@ -33,8 +36,23 @@ service cloud.firestore {
     }
     function role() {
       return owner() ? 'master'
-        : (hasProfile() && storedRole() in ['basic', 'editor', 'lead', 'admin', 'master']) ? storedRole()
+        : (hasProfile() && storedRole() is string) ? storedRole()
         : 'basic';
+    }
+    function roleDoc() {
+      return /databases/$(database)/documents/roles/$(role());
+    }
+    // A switch of the person's role: from the saved role when there is one, otherwise
+    // the original roles that had it. The owner has every switch.
+    function cap(name, originalRoles) {
+      return owner()
+        || (role() != 'master' && exists(roleDoc())
+          ? get(roleDoc()).data.get(name, false) == true
+          : role() in originalRoles);
+    }
+    function knownRole(r) {
+      return r in ['basic', 'editor', 'lead', 'admin', 'master']
+        || (r is string && exists(/databases/$(database)/documents/roles/$(r)));
     }
     function active() {
       return firm() && (owner() || !hasProfile() || get(me()).data.get('disabled', false) != true);
@@ -43,13 +61,13 @@ service cloud.firestore {
       return active();
     }
     function editor() {
-      return active() && role() in ['editor', 'lead', 'admin', 'master'];
+      return active() && cap('writes', ['editor', 'lead', 'admin', 'master']);
     }
     function lead() {
-      return active() && role() in ['lead', 'admin', 'master'];
+      return active() && cap('assigns', ['lead', 'admin', 'master']);
     }
     function admin() {
-      return active() && role() in ['admin', 'master'];
+      return active() && cap('manages', ['admin', 'master']);
     }
     function master() {
       return active() && role() == 'master';
@@ -77,9 +95,20 @@ service cloud.firestore {
       allow update: if admin()
         && (request.resource.data.get('role', 'basic') != 'master' || master())
         && (resource.data.get('role', 'basic') != 'master' || master())
-        && request.resource.data.get('role', 'basic') in ['basic', 'editor', 'lead', 'admin', 'master'];
+        && knownRole(request.resource.data.get('role', 'basic'));
 
       allow delete: if admin() && (resource.data.get('role', 'basic') != 'master' || master());
+    }
+
+    /* ---------------------------------- roles ---------------------------------- */
+    // Roles made on Users & roles. Everyone reads them (the app needs its own role);
+    // people who manage users write them. The Owner role cannot be saved or changed.
+    match /roles/{roleId} {
+      allow read: if reader();
+      allow create, update: if admin() && roleId != 'master'
+        && request.resource.data.name is string && request.resource.data.name.size() > 0
+        && request.resource.data.access is map;
+      allow delete: if admin() && roleId != 'master';
     }
 
     /* ---------------------------------- tasks ---------------------------------- */
@@ -111,11 +140,11 @@ service cloud.firestore {
     // Everyone in the firm reads; the billing team and up write. Collections only the
     // server writes (MyCase mirror, portfolio, RingCentral) are written by the functions,
     // which these rules do not limit.
-    // (Rules that match the same document add up, so "users" and "tasks" are left out
-    // here: otherwise the billing team could change roles or anyone's tasks through this rule.)
+    // (Rules that match the same document add up, so "users", "roles" and "tasks" are left
+    // out here: otherwise the billing team could change roles or anyone's tasks through this rule.)
     match /{collection}/{document=**} {
       allow read: if reader() && collection != 'tasks';
-      allow write: if editor() && !(collection in ['users', 'tasks']);
+      allow write: if editor() && !(collection in ['users', 'roles', 'tasks']);
     }
   }
 }

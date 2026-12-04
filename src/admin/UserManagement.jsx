@@ -1,9 +1,10 @@
 // src/admin/UserManagement.jsx
-// Users & roles (admins): add people, set what they can do, disable or remove access.
+// Users & roles: invite people, give them a role, turn access off; Roles tab: make roles and
+// choose what each one sees (src/admin/RolesPanel.jsx).
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert, Avatar, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton,
-  MenuItem, Snackbar, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
+  MenuItem, Snackbar, Stack, Tab, Tabs, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from "@mui/material";
 import EditRounded from "@mui/icons-material/EditRounded";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
@@ -16,20 +17,26 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { COMPANY_DOMAIN, isFirmEmail } from "../services/authService";
 import db, { app } from "../firebase";
 import { useAuth } from "../auth/useAuth";
-import { ROLE_LABELS, ROLE_HELP, roleOf, BYPASS_EMAIL } from "../auth/permissions";
+import { roleOf, BYPASS_EMAIL } from "../auth/permissions";
+import RolesPanel, { allRoles } from "./RolesPanel";
 import { PageHeader, Section } from "../ui/kit";
 import { parseDate } from "../utils/dates";
 
-const ROLE_OPTIONS = ["basic", "editor", "lead", "admin"];
 const ROLE_COLOR = { basic: "default", editor: "primary", lead: "success", admin: "secondary", master: "secondary" };
+const ORDER = ["master", "admin", "lead", "editor"];
 const nameOf = (u) => [u.firstName, u.lastName].filter(Boolean).join(" ") || u.name || "";
 
 export default function UserManagement() {
-  const { user: me } = useAuth();
+  const { user: me, roles, canEdit } = useAuth();
+  const manage = canEdit("users");
+  const roleList = useMemo(() => allRoles(roles), [roles]);
+  const roleById = useMemo(() => Object.fromEntries(roleList.map((r) => [r.id, r])), [roleList]);
+  const pickable = roleList.filter((r) => !r.locked);
   const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "roles" ? "roles" : "people";
   const [rows, setRows] = useState(null);
   const [edit, setEdit] = useState(null);
-  const [invite, setInvite] = useState(params.get("invite") ? { name: "", email: "", role: "editor" } : null);
+  const [invite, setInvite] = useState(params.get("invite") ? { emails: "", role: "editor" } : null);
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState(null);
   const [toast, setToast] = useState(null);
@@ -45,7 +52,8 @@ export default function UserManagement() {
       });
   }, []);
 
-  const sorted = useMemo(() => (rows || []).slice().sort((a, b) => ROLE_OPTIONS.indexOf(roleOf(b)) - ROLE_OPTIONS.indexOf(roleOf(a)) || nameOf(a).localeCompare(nameOf(b))), [rows]);
+  const rank = (r) => { const i = ORDER.indexOf(roleOf(r)); return i < 0 ? ORDER.length : i; };
+  const sorted = useMemo(() => (rows || []).slice().sort((a, b) => rank(a) - rank(b) || nameOf(a).localeCompare(nameOf(b))), [rows]);
   const isOwner = (r) => String(r.email || "").toLowerCase() === BYPASS_EMAIL;
 
   const saveEdit = async () => {
@@ -69,20 +77,35 @@ export default function UserManagement() {
     setToast({ type: "success", msg: disabled ? "Access turned off." : "Access turned back on." });
   };
 
+  // One or more people (one email per line, optionally "Name <email>"), all with one role.
   const sendInvite = async () => {
-    if (!/\S+@\S+\.\S+/.test(invite.email)) return setToast({ type: "error", msg: "Enter a valid email." });
-    if (!isFirmEmail(invite.email)) return setToast({ type: "error", msg: `Only @${COMPANY_DOMAIN} emails can be added.` });
+    const lines = invite.emails.split(/[\n,;]+/).map((l) => l.trim()).filter(Boolean);
+    const people = lines.map((l) => {
+      const m = l.match(/^(.*?)<\s*([^>]+)\s*>$/);
+      return m ? { name: m[1].trim(), email: m[2].trim().toLowerCase() } : { name: "", email: l.toLowerCase() };
+    });
+    if (!people.length) return setToast({ type: "error", msg: "Enter at least one email." });
+    const bad = people.find((x) => !/^\S+@\S+\.\S+$/.test(x.email) || !isFirmEmail(x.email));
+    if (bad) return setToast({ type: "error", msg: `${bad.email}: only @${COMPANY_DOMAIN} emails can be added.` });
     setBusy(true);
-    try {
-      const { data } = await call("inviteUser", { name: invite.name, email: invite.email, role: invite.role });
-      setRows((p) => [...p, { id: data.uid, name: invite.name, email: invite.email.toLowerCase(), role: invite.role, disabled: false, createdAt: new Date() }]);
-      setLink({ email: invite.email.toLowerCase() });
+    const added = [];
+    const failed = [];
+    for (const x of people) {
+      try {
+        const { data } = await call("inviteUser", { name: x.name, email: x.email, role: invite.role });
+        added.push(x.email);
+        setRows((p) => [...p, { id: data.uid, name: x.name, email: x.email, role: invite.role, disabled: false, createdAt: new Date() }]);
+      } catch (e) {
+        failed.push(`${x.email}: ${e.message || "could not add"}`);
+      }
+    }
+    setBusy(false);
+    if (added.length) {
+      setLink({ emails: added, role: roleById[invite.role]?.name || invite.role, failed });
       setInvite(null);
       if (params.get("invite")) setParams({}, { replace: true });
-    } catch (e) {
-      setToast({ type: "error", msg: e.message || "Could not add the user." });
-    } finally {
-      setBusy(false);
+    } else {
+      setToast({ type: "error", msg: failed.join(" · ") });
     }
   };
 
@@ -97,20 +120,30 @@ export default function UserManagement() {
     }
   };
 
+  const inviteMessage = `You now have access to Rahman Law Collections: ${window.location.origin}\nSign in with your @${COMPANY_DOMAIN} Google account (Sign in with Google). There is no password to set.`;
+
   return (
     <Box>
       <PageHeader
         title="Users & roles"
-        subtitle="Who can use the app and what each person can do."
+        subtitle={`Who can use the app and what each role can see. Only @${COMPANY_DOMAIN} Google accounts can sign in.`}
         actions={
-          <Button variant="contained" startIcon={<PersonAddAlt1Rounded />} onClick={() => setInvite({ name: "", email: "", role: "editor" })}>
-            Add a person
-          </Button>
+          manage ? (
+            <Button variant="contained" startIcon={<PersonAddAlt1Rounded />} onClick={() => setInvite({ emails: "", role: "editor" })}>
+              Invite people
+            </Button>
+          ) : null
         }
       />
+      <Tabs value={tab} onChange={(_, v) => setParams(v === "roles" ? { tab: "roles" } : {}, { replace: true })} sx={{ mb: 2 }}>
+        <Tab value="people" label={`People${rows ? ` (${rows.length})` : ""}`} />
+        <Tab value="roles" label={`Roles (${roleList.length})`} />
+      </Tabs>
+      {tab === "roles" && <RolesPanel people={rows || []} canEdit={manage} />}
+      {tab === "people" && (
 
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "3fr 1fr" } }}>
-        <Section title="People" pad={false}>
+      <Box>
+        <Section pad={false}>
           <TableContainer>
             <Table size="small">
               <TableHead>
@@ -141,8 +174,8 @@ export default function UserManagement() {
                         </Stack>
                       </TableCell>
                       <TableCell>
-                        <Tooltip title={ROLE_HELP[role]}>
-                          <Chip size="small" label={ROLE_LABELS[role]} color={ROLE_COLOR[role]} variant={role === "basic" ? "outlined" : "filled"} />
+                        <Tooltip title={roleById[role]?.description || ""}>
+                          <Chip size="small" label={roleById[role]?.name || role} color={ROLE_COLOR[role] || "info"} variant={role === "basic" ? "outlined" : "filled"} />
                         </Tooltip>
                       </TableCell>
                       <TableCell>
@@ -152,21 +185,21 @@ export default function UserManagement() {
                       <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
                         <Tooltip title="Edit name and role">
                           <span>
-                            <IconButton size="small" disabled={isOwner(r)} onClick={() => setEdit({ id: r.id, name: nameOf(r), role: role === "master" ? "admin" : role })}>
+                            <IconButton size="small" disabled={!manage || isOwner(r)} onClick={() => setEdit({ id: r.id, name: nameOf(r), role: role === "master" ? "admin" : role })}>
                               <EditRounded fontSize="small" />
                             </IconButton>
                           </span>
                         </Tooltip>
                         <Tooltip title={r.disabled ? "Turn access back on" : "Turn off access"}>
                           <span>
-                            <IconButton size="small" disabled={self || isOwner(r)} onClick={() => toggleDisabled(r)}>
+                            <IconButton size="small" disabled={!manage || self || isOwner(r)} onClick={() => toggleDisabled(r)}>
                               {r.disabled ? <CheckCircleOutlineRounded fontSize="small" /> : <BlockRounded fontSize="small" />}
                             </IconButton>
                           </span>
                         </Tooltip>
                         <Tooltip title="Delete account">
                           <span>
-                            <IconButton size="small" color="error" disabled={self || isOwner(r)} onClick={() => remove(r)}>
+                            <IconButton size="small" color="error" disabled={!manage || self || isOwner(r)} onClick={() => remove(r)}>
                               <DeleteOutlineRounded fontSize="small" />
                             </IconButton>
                           </span>
@@ -179,18 +212,8 @@ export default function UserManagement() {
             </Table>
           </TableContainer>
         </Section>
-
-        <Section title="What each role can do">
-          <Stack spacing={1.5}>
-            {ROLE_OPTIONS.map((r) => (
-              <Box key={r}>
-                <Chip size="small" label={ROLE_LABELS[r]} color={ROLE_COLOR[r]} variant={r === "basic" ? "outlined" : "filled"} />
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{ROLE_HELP[r]}</Typography>
-              </Box>
-            ))}
-          </Stack>
-        </Section>
       </Box>
+      )}
 
       {/* Edit */}
       <Dialog open={!!edit} onClose={() => setEdit(null)} maxWidth="xs" fullWidth>
@@ -199,8 +222,8 @@ export default function UserManagement() {
           {edit && (
             <Stack spacing={2}>
               <TextField label="Full name" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} fullWidth />
-              <TextField select label="Role" value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })} helperText={ROLE_HELP[edit.role]} fullWidth>
-                {ROLE_OPTIONS.map((r) => <MenuItem key={r} value={r}>{ROLE_LABELS[r]}</MenuItem>)}
+              <TextField select label="Role" value={edit.role} onChange={(e) => setEdit({ ...edit, role: e.target.value })} helperText={roleById[edit.role]?.description} fullWidth>
+                {pickable.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
               </TextField>
             </Stack>
           )}
@@ -213,34 +236,37 @@ export default function UserManagement() {
 
       {/* Invite */}
       <Dialog open={!!invite} onClose={() => !busy && setInvite(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>Add a person</DialogTitle>
+        <DialogTitle>Invite people</DialogTitle>
         <DialogContent dividers>
           {invite && (
             <Stack spacing={2}>
-              <TextField label="Full name" value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} fullWidth autoFocus />
-              <TextField label="Work email" type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} fullWidth />
-              <TextField select label="Role" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })} helperText={ROLE_HELP[invite.role]} fullWidth>
-                {ROLE_OPTIONS.map((r) => <MenuItem key={r} value={r}>{ROLE_LABELS[r]}</MenuItem>)}
+              <TextField label="Work emails" multiline minRows={3} value={invite.emails} onChange={(e) => setInvite({ ...invite, emails: e.target.value })} fullWidth autoFocus
+                placeholder={`name@${COMPANY_DOMAIN}\nJane Doe <jane@${COMPANY_DOMAIN}>`} helperText="One per line. Add the name as Jane Doe <email> if you like." />
+              <TextField select label="Role" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })} helperText={roleById[invite.role]?.description} fullWidth>
+                {pickable.map((r) => <MenuItem key={r.id} value={r.id}>{r.name}</MenuItem>)}
               </TextField>
-              <Alert severity="info" variant="outlined">They sign in with their @{COMPANY_DOMAIN} Google account: no password to send. The role you pick applies from their first sign-in.</Alert>
+              <Alert severity="info" variant="outlined">They sign in with their @{COMPANY_DOMAIN} Google account: no password to send. The role applies from their first sign-in.</Alert>
             </Stack>
           )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setInvite(null)} disabled={busy}>Cancel</Button>
-          <Button variant="contained" onClick={sendInvite} disabled={busy}>{busy ? "Adding…" : "Add person"}</Button>
+          <Button variant="contained" onClick={sendInvite} disabled={busy}>{busy ? "Inviting…" : "Invite"}</Button>
         </DialogActions>
       </Dialog>
 
       {/* Set-password link */}
       <Dialog open={!!link} onClose={() => setLink(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>Account created</DialogTitle>
+        <DialogTitle>{link?.emails?.length === 1 ? "Invited" : `${link?.emails?.length || 0} people invited`}</DialogTitle>
         <DialogContent dividers>
-          <Typography>
-            <b>{link?.email}</b> can sign in now: open Collections and click <b>Sign in with Google</b> with that account. There is no password to send.
+          <Typography sx={{ mb: 1.5 }}>
+            {link?.emails?.join(", ")} can sign in now as <b>{link?.role}</b>. Send them this message (email or Teams):
           </Typography>
+          <TextField fullWidth multiline minRows={3} value={inviteMessage} InputProps={{ readOnly: true }} />
+          {link?.failed?.length > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>Not added: {link.failed.join(" · ")}</Alert>}
         </DialogContent>
         <DialogActions>
+          <Button onClick={() => { navigator.clipboard?.writeText(inviteMessage); setToast({ type: "success", msg: "Message copied." }); }}>Copy message</Button>
           <Button variant="contained" onClick={() => setLink(null)}>Done</Button>
         </DialogActions>
       </Dialog>
