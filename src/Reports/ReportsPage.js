@@ -15,6 +15,7 @@ import MyCaseSyncReport from "./MyCaseSyncReport";
 import ForecastReport from "./ForecastReport";
 import RiskReport from "./RiskReport";
 import PaymentAllocationReport from "./PaymentAllocationReport";
+import CatchUpReport from "./CatchUpReport";
 import MonthlyBriefing from "./MonthlyBriefing";
 
 const TABS = [
@@ -24,6 +25,7 @@ const TABS = [
   { key: "risk", label: "Risk & plan health", help: "Which plans will end owing, who needs to pay more to finish on time, and who is a candidate for write-off." },
   { key: "collected", label: "Due vs collected", help: "Each month: installments due from clients who were up to date, how much was paid, by case type, and who has not paid." },
   { key: "allocations", label: "Payment allocation", help: "Pick a month and see who paid that month's installment, in full or in part, with the payments that covered it." },
+  { key: "catchup", label: "Catch-up payments", help: "Clients who were past due and paid: how much went to the older months they owed, which months, and whether they are caught up now." },
   { key: "payments", label: "Payments received", help: "Every payment by day, with who recorded it (or MyCase)." },
   { key: "followups", label: "Follow-ups & promises", help: "How the monthly follow-up list is going and how many promises are kept." },
   { key: "mycase", label: "MyCase sync", help: "Whether the MyCase connection is healthy and what is waiting on a person." },
@@ -58,6 +60,7 @@ export default function ReportsPage() {
       {key === "risk" && <RiskReport />}
       {key === "collected" && <DueCollectedReport />}
       {key === "allocations" && <PaymentAllocationReport />}
+      {key === "catchup" && <CatchUpReport />}
       {key === "payments" && <PaymentHistoryReport />}
       {key === "followups" && <FollowUpsReport />}
       {key === "mycase" && <MyCaseSyncReport />}

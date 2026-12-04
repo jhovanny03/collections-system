@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Box, Button, Card, Chip, LinearProgress, List, ListItemButton, ListItemText, Stack, Tab, Tabs, Tooltip, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
-import { Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { doc, onSnapshot } from "firebase/firestore";
 import PhoneInTalkRounded from "@mui/icons-material/PhoneInTalkRounded";
 import EventAvailableRounded from "@mui/icons-material/EventAvailableRounded";
@@ -113,6 +113,7 @@ function Meter({ value, color, caption }) {
 
 export default function Home() {
   const theme = useTheme();
+  const navigate = useNavigate();
   const dark = theme.palette.mode === "dark";
   const colors = chartColors(theme.palette.mode);
   const { user, isEditorOrHigher } = useAuth();
@@ -151,7 +152,7 @@ export default function Home() {
   // Where this month's plan money went.
   const parts = [
     { label: `Toward ${monthName}`, value: s.plan.thisMonth, color: "#5EEAD4" },
-    { label: "Older months", value: s.plan.catchUp, color: "#FF9B76" },
+    { label: "Older months", value: s.plan.catchUp, color: "#FF9B76", to: "/reports?tab=catchup", hint: "Past-due clients who paid: see who" },
     { label: "Paid ahead", value: s.plan.ahead, color: "#AEB6FF" },
   ];
   const partsTotal = parts.reduce((t, p) => t + p.value, 0) || 1;
@@ -268,10 +269,17 @@ export default function Home() {
           </Box>
           <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap" sx={{ fontSize: 12.5, color: "rgba(255,255,255,.85)" }}>
             {parts.map((p) => (
-              <span key={p.label}>
+              <Box
+                component="span"
+                key={p.label}
+                title={p.hint}
+                // The card is a link to Payments received; this part opens the catch-up list.
+                onClick={p.to ? (e) => { e.preventDefault(); e.stopPropagation(); navigate(p.to); } : undefined}
+                sx={p.to ? { cursor: "pointer", textDecoration: "underline dotted", textUnderlineOffset: 3, "&:hover": { color: "#fff" } } : undefined}
+              >
                 <Box component="i" sx={{ display: "inline-block", width: 9, height: 9, borderRadius: 0.75, bgcolor: p.color, mr: 0.75 }} />
                 {p.label} <b style={{ color: "#fff" }}>{money(p.value)}</b>
-              </span>
+              </Box>
             ))}
           </Stack>
           <Box sx={{ mx: -3, mt: 1 }}>

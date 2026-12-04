@@ -1,4 +1,4 @@
-import { allocationForMonth, clientPosition } from "./ledger";
+import { allocationForMonth, catchUpForMonth, clientPosition } from "./ledger";
 import { withMyCasePayments } from "./mycaseOverlay";
 
 const base = {
@@ -23,6 +23,28 @@ describe("payment allocation", () => {
     const [nov] = allocationForMonth(c, "2026-11", nov20);
     expect(nov.paid).toBe(200);
     expect(nov.pieces).toEqual([expect.objectContaining({ amount: 200, by: "Miguel" })]);
+  });
+});
+
+describe("month in progress and catch-up payments", () => {
+  const dec4 = new Date(2026, 11, 4, 12);
+  test("a month before its 15th shows what came in so far", () => {
+    // Aug-Nov paid on time; Dec 2 $500 pays December early.
+    const pays = ["2026-08-15", "2026-09-15", "2026-10-15", "2026-11-15", "2026-12-02"].map((date) => ({ date, amount: 500 }));
+    const [dec] = allocationForMonth({ ...base, payments: pays }, "2026-12", dec4);
+    expect(dec).toMatchObject({ due: 500, paid: 500, wasCurrent: true });
+  });
+  test("catch-up: money in the month that paid older months", () => {
+    // Aug paid; Sep, Oct, Nov unpaid; Dec 3 $1,200 pays Sep, Oct and $200 of Nov.
+    const c = { ...base, payments: [{ date: "2026-08-15", amount: 500 }, { date: "2026-12-03", amount: 1200 }] };
+    const r = catchUpForMonth(c, "2026-12", dec4);
+    expect(r).toMatchObject({ toOlder: 1200, toThis: 0, monthsCovered: ["2026-09", "2026-10", "2026-11"] });
+    expect(r.payments).toEqual([{ date: "2026-12-03", amount: 1200 }]);
+    // On time in December: no catch-up.
+    expect(catchUpForMonth({ ...base, payments: ["2026-08-15", "2026-09-15", "2026-10-15", "2026-11-15"].map((date) => ({ date, amount: 500 })) }, "2026-12", dec4)).toBeNull();
+    // A past month: November's catch-up, with payments only through November.
+    const n = catchUpForMonth({ ...base, payments: [{ date: "2026-08-15", amount: 500 }, { date: "2026-11-20", amount: 500 }, { date: "2026-12-03", amount: 500 }] }, "2026-11", dec4);
+    expect(n).toMatchObject({ toOlder: 500, monthsCovered: ["2026-09"] });
   });
 });
 
