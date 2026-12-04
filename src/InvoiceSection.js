@@ -215,7 +215,7 @@ export default function InvoiceSection({ client, setClient }) {
           ) : (
             <Box
               sx={{
-                backgroundColor: "#f8f9fa",
+                backgroundColor: "action.hover",
                 p: 2,
                 borderRadius: 2,
                 mb: 2,
@@ -292,7 +292,7 @@ export default function InvoiceSection({ client, setClient }) {
         >
           <Box
             onClick={(e) => e.stopPropagation()}
-            bgcolor="white"
+            bgcolor="background.paper"
             borderRadius={2}
             p={4}
             width="100%"

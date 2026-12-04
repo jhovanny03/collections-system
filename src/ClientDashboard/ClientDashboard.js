@@ -10,20 +10,19 @@ import db from "../firebase";
 import { collection, doc, getDoc, onSnapshot, query, where } from "firebase/firestore";
 import { useAuth } from "../auth/useAuth";
 import { clientRows, money } from "../billing/portfolio";
-import { describeSchedule, sortedPlans, planSchedule, billingSchedule, billingMonthlyOn } from "../billing/plans";
+import { sortedPlans, planViews } from "../billing/plans";
+import { amountOn, stretches } from "../billing/amountChange";
 import { StatCard, Tiles } from "../ui/kit";
 import { callLink, displayPhone, ago } from "../billing/contact";
 import PhoneRounded from "@mui/icons-material/PhoneRounded";
 import { withMyCasePayments, caseIdOf } from "../billing/mycaseOverlay";
 
-import InvoiceSection from "../InvoiceSection";
-import CaseSwitcher from "./CaseSwitcher";
-import PlansPanel from "./PlansPanel";
-import PlanAdjustments from "./PlanAdjustments";
-import RecordPayment from "./RecordPayment";
+import ProfileOverview from "./ProfileOverview";
+import PaymentsList from "./PaymentsList";
+import AmountChanges from "./AmountChanges";
+import InvoicesCard from "./InvoicesCard";
 import CommunicationLog from "./CommunicationLog";
 import PaymentPromise from "./PaymentPromise";
-import InstallmentSettings from "./InstallmentSettings";
 import InvoiceAdjustments from "./InvoiceAdjustments";
 import ClientActions from "./ClientActions";
 import CertificationControl from "./CertificationControl";
@@ -35,7 +34,7 @@ import { SetupDialog } from "../pages/CaseSetup";
 const TABS = [
   { key: "overview", label: "Overview" },
   { key: "payments", label: "Payments" },
-  { key: "plan", label: "Plan & invoice", editor: true },
+  { key: "plan", label: "Plan & invoices" },
   { key: "notes", label: "Notes & promises" },
   { key: "letters", label: "Letters", editor: true },
 ];
@@ -82,13 +81,6 @@ function ClientDashboard() {
   }, [caseId]);
   const billing = useMemo(() => (client ? withMyCasePayments(client, caseLive) : null), [client, caseLive]);
   const row = useMemo(() => (billing ? clientRows([billing])[0] : null), [billing]);
-  // Hand-entered client counted from MyCase: how the typed payments compare.
-  const fromMyCase = billing && billing.typedPayments ? {
-    n: billing.payments.length,
-    total: billing.payments.reduce((t, p) => t + p.amount, 0),
-    typedN: billing.typedPayments.length,
-    typedTotal: billing.typedPayments.reduce((t, p) => t + Number(p.amount || 0), 0),
-  } : null;
   const tabs = TABS.filter((t) => editor || !t.editor);
   const wanted = params.get("recordPayment") ? "payments" : params.get("tab");
   const tab = tabs.some((t) => t.key === wanted) ? wanted : "overview";
@@ -99,11 +91,14 @@ function ClientDashboard() {
 
   const name = `${client.firstName || ""} ${client.lastName || ""}`.trim() || "Client";
   const plans = sortedPlans(client);
-  // What the billing math uses: the installment schedule (and the $500 standard after a
-  // hand-entered schedule ends). The MyCase plan record alone can say an older amount.
-  const billingPlan = billingSchedule(client);
-  const monthly = billingPlan.length ? describeSchedule(billingPlan) : plans.length ? describeSchedule(planSchedule(plans[0])) : "—";
-  const monthlyNow = billingPlan.length ? billingMonthlyOn(client) : plans.length ? Number(plans[0].monthlyAmount || 0) : null;
+  // This month's amount and the amounts over time, by the ledger's own rule.
+  const mainView = planViews(client)[0];
+  const now = new Date();
+  const hasPlan = !client.payInFull && !client.awaitingPlan && !!(client.firstInstallmentDate || client.expectedAnchor || plans.length);
+  const monthlyNow = hasPlan ? amountOn(mainView, `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`) : null;
+  const monthly = stretches(mainView, 36)
+    .map((s, i, a) => `${money(s.amount)} ${i === a.length - 1 ? `from ${s.from}` : s.from === s.to ? s.from : `${s.from} to ${s.to}`}`)
+    .join(" · ") || "—";
   const status = (client.status || "active").toLowerCase();
 
   return (
@@ -170,12 +165,6 @@ function ClientDashboard() {
           </Stack>
         </Stack>
 
-        {fromMyCase && (
-          <Alert severity="info" variant="outlined" sx={{ mt: 2 }}>
-            The figures here use the {fromMyCase.n} payment{fromMyCase.n === 1 ? "" : "s"} MyCase received on this case ({money(fromMyCase.total)}).
-            {" "}The {fromMyCase.typedN} payment{fromMyCase.typedN === 1 ? "" : "s"} typed in by hand ({money(fromMyCase.typedTotal)}, on the Payments tab) are kept for reference but not counted.
-          </Alert>
-        )}
         <Tiles min={170} gap={1.5} sx={{ mt: 2.5 }}>
           <StatCard label="Owed now" value={row?.amountDue ? money(row.amountDue) : "$0"} sub={row?.amountDue ? `${row.missedMonths} installment${row.missedMonths === 1 ? "" : "s"} unpaid` : "Up to date"} tone={row?.amountDue ? "bad" : "good"} help="Installments due by today (the 15th of each month) that are not fully paid." />
           <StatCard label="Balance left" value={money(row?.balance)} sub={row?.paidInFull ? "Paid in full" : "On the plan"} />
@@ -224,21 +213,15 @@ function ClientDashboard() {
         </Tabs>
       </Card>
 
-      {tab === "overview" && (
-        <>
-          <PlansPanel client={client} />
-          <CaseSwitcher client={client} setClient={setClient} />
-        </>
-      )}
-      {tab === "payments" && <RecordPayment client={client} setClient={setClient} />}
+      {/* Every figure below uses the billing view (MyCase payments included), like Home. */}
+      {tab === "overview" && <ProfileOverview client={billing} />}
+      {tab === "payments" && <PaymentsList client={billing} />}
       {tab === "plan" && (
-        <>
-          <PlanAdjustments client={client} setClient={setClient} />
-          <InvoiceAdjustments client={client} setClient={setClient} />
-          <InvoiceSection client={client} setClient={setClient} />
-          {/* A plan from MyCase is adjusted above; Installment Settings stays for older clients. */}
-          {!(client.source === "mycase" && (client.plans || []).length > 0) && <InstallmentSettings client={client} setClient={setClient} />}
-        </>
+        <Stack spacing={2}>
+          <AmountChanges client={client} editor={editor} />
+          <InvoicesCard client={billing} />
+          {editor && <InvoiceAdjustments client={client} setClient={setClient} />}
+        </Stack>
       )}
       {tab === "notes" && (
         <>
@@ -248,7 +231,7 @@ function ClientDashboard() {
           <CommunicationLog client={client} setClient={setClient} />
         </>
       )}
-      {tab === "letters" && <LetterDrafter client={client} />}
+      {tab === "letters" && <LetterDrafter client={billing} />}
       {fixCase && (
         <SetupDialog kase={fixCase} mode="fix" onClose={() => setFixCase(null)}
           onDone={(k, data) => { setFixCase(null); setFixNote(`Saved: plans and payments rebuilt from MyCase (${data?.imported ?? 0} payments).`); }} />

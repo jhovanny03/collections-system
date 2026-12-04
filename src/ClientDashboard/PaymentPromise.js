@@ -1,4 +1,5 @@
 // src/ClientDashboard/PaymentPromise.js
+import { alpha } from "@mui/material/styles";
 import React, { useState } from "react";
 import { doc, updateDoc, arrayUnion, addDoc, collection, getDocs, query, where } from "firebase/firestore";
 import { getActor } from "../auth/actor";
@@ -172,7 +173,7 @@ export default function PaymentPromise({ client, setClient }) {
       >
         <Typography
           variant="h6"
-          sx={{ fontWeight: 700, color: FEDERAL_BLUE, letterSpacing: 0.2 }}
+          sx={{ fontWeight: 700, color: "primary.main", letterSpacing: 0.2 }}
         >
           Payment Promise
         </Typography>
@@ -214,7 +215,7 @@ export default function PaymentPromise({ client, setClient }) {
             borderLeft: `4px solid ${
               isMissed ? SYRACUSE_RED : PERSIAN_GREEN
             }`,
-            backgroundColor: isMissed ? "#fff5f5" : "#f3fcf8",
+            backgroundColor: (t) => alpha(isMissed ? t.palette.error.main : t.palette.success.main, 0.08),
           }}
         >
           <CardHeader
@@ -299,7 +300,7 @@ export default function PaymentPromise({ client, setClient }) {
         variant="outlined"
         sx={{
           borderRadius: 2,
-          backgroundColor: "#ffffff",
+          backgroundColor: "background.paper",
           boxShadow: "0 4px 18px rgba(15,22,33,0.04)",
         }}
       >
@@ -398,7 +399,7 @@ export default function PaymentPromise({ client, setClient }) {
           sx={{
             mt: 2,
             borderLeft: `4px solid ${FEDERAL_BLUE}`,
-            backgroundColor: "#f4f7ff",
+            backgroundColor: (t) => alpha(t.palette.info.main, 0.08),
           }}
         >
           <Typography variant="body2">

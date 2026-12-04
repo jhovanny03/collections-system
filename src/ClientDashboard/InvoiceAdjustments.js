@@ -386,7 +386,7 @@ export default function InvoiceAdjustments({ client, setClient }) {
               <Typography variant="body2">
                 • <b>Base</b> invoice stays unchanged. <br />
                 • <b>Effective</b> balance = base + Σ(amount − downPayment) for adjustments. <br />
-                • This does **not** record a payment; it only changes the expected installments via the net amount.
+                • This does not record a payment; it only changes the expected installments via the net amount.
               </Typography>
             </Alert>
           </Stack>

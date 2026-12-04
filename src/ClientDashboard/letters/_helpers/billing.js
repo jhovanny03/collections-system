@@ -1,5 +1,5 @@
 // src/ClientDashboard/letters/_helpers/billing.js
-import { computeBillingSnapshot } from "../../../Reports/utils/billingCompute";
+import { clientPosition } from "../../../billing/ledger";
 
 /**
  * The amount a warning letter says is past due: the same "amount due" the client page
@@ -12,5 +12,5 @@ import { computeBillingSnapshot } from "../../../Reports/utils/billingCompute";
  */
 export function computeCurrentPastDue(client, asOf = new Date()) {
   if (!client) return 0;
-  return Number(computeBillingSnapshot(client, asOf).amountDue || 0);
+  return Number(clientPosition(client, asOf).owedNow || 0);
 }
