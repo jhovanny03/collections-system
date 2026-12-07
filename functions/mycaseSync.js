@@ -200,10 +200,18 @@ function caseFlags(caseDoc, invoices, trackedClients = [], payments = null, now 
   // A new intake case that paid its initial in full and has no monthly-plan invoice yet owes
   // nothing for now, but still has to be brought into Collections (its payments count only
   // then). Cases from before AUTO_CREATE_FROM are not created on their own.
-  const opened = isYMD(caseDoc.openedDate) ? new Date(`${caseDoc.openedDate}T12:00:00`) : null;
-  const recent = !!opened && now - opened <= 180 * 864e5;
+  // "New" means the case was opened, or first billed (the $150 consultation aside), in the
+  // last 180 days: a person can sign on a case opened months earlier for a consultation
+  // (Alessandra Nolasco: case opened 04/14/2026, paid on 12/02/2026).
+  const within180 = (ymd) => isYMD(ymd) && now - new Date(`${ymd}T12:00:00`) <= 180 * 864e5;
+  const firstBilled = invoices.filter((i) => i.status !== "draft" && cents(i.total) > 0 && !isConsultFee(i)).map((i) => i.invoiceDate).filter(isYMD).sort()[0];
+  const recent = within180(caseDoc.openedDate) || within180(firstBilled);
+  // A "Potential Case" that has paid a real invoice (not the $150 consultation) has signed,
+  // even if intake has not renamed it yet (Monu Lnu paid $4,500 on 12/02/2026).
+  const paidReal = invoices.some((i) => i.status !== "draft" && cents(i.paid) > 0 && !isConsultFee(i));
+  const group = setupGroup(caseDoc) === "potential" && paidReal ? "client" : setupGroup(caseDoc);
   const paidNoPlan = open && !tracked && !dismissed && !autoCreate && openBalanceCents === 0 && paidCents > 0 && !paidInFull
-    && recent && setupGroup(caseDoc) === "client" && invoices.some((i) => i.status !== "draft" && cents(i.paid) > 0 && !isConsultFee(i));
+    && recent && group === "client" && paidReal;
   const needsSetup = open && !tracked && !autoCreate && !dismissed && (openBalanceCents > 0 || paidNoPlan);
   return {
     openBalance: openBalanceCents / 100,
@@ -215,7 +223,7 @@ function caseFlags(caseDoc, invoices, trackedClients = [], payments = null, now 
     needsPlan: open && !!(only && only.awaitingPlan) && !paidInFull,
     paidInFull,
     ipInvoiceDate: ipInvoice ? ipInvoice.invoiceDate || null : null,
-    setupGroup: setupGroup(caseDoc),
+    setupGroup: group,
     flatFee: caseDoc.flatFee || null,
     uninvoicedFee: uninvoicedFee(caseDoc, invoices),
     // Clients loaded as objects (the sync) give the initial-payment check; ids only do not.

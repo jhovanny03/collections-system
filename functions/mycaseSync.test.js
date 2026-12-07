@@ -362,9 +362,25 @@ test("a new intake case that paid its initial and has no plan invoice yet still 
   assert.equal(f.setupReason, "paidNoPlan");
   assert.equal(caseFlags({ ...fresh, openedDate: "2025-01-10" }, [ip], [], null, now).needsSetup, false); // old case: done, not new intake
   assert.equal(caseFlags(fresh, [ip], ["c1"], null, now).needsSetup, false); // already in Collections
-  assert.equal(caseFlags({ ...fresh, name: "Potential Case: X" }, [ip], [], null, now).needsSetup, false);
+  // Still named "Potential Case" but paid a real invoice: signed, shown with the clients.
+  const signed = caseFlags({ ...fresh, name: "Potential Case: X" }, [ip], [], null, now);
+  assert.equal(signed.needsSetup, true);
+  assert.equal(signed.setupGroup, "client");
+  // A potential case that paid only the $150 consultation has not signed.
+  assert.equal(caseFlags({ ...fresh, name: "Potential Case: X" }, [inv({ caseId: "9", total: 150, paid: 150, balance: 0 })], [], null, now).setupGroup, "potential");
   assert.equal(caseFlags(fresh, [inv({ caseId: "9", paid: 1000 })], [], null, now).setupReason, "unpaid");
   assert.equal(caseFlags(fresh, [inv({ caseId: "9", total: 150, paid: 150, balance: 0 })], [], null, now).needsSetup, false); // consultation only
+});
+
+test("a person who signs on a case opened months earlier (for a consultation) still needs setup", () => {
+  const now = new Date(2026, 11, 7);
+  const k = { id: "46545779", status: "open", name: "Alessandra Nolasco", openedDate: "2026-04-14" };
+  const consult = inv({ caseId: k.id, total: 150, paid: 150, balance: 0, invoiceDate: "2026-04-14" });
+  const signed = inv({ caseId: k.id, total: 9350, paid: 9350, balance: 0, invoiceDate: "2026-12-02" });
+  assert.equal(caseFlags(k, [consult, signed], [], null, now).setupReason, "paidNoPlan");
+  // A long-time client whose first real invoice is old is not new intake.
+  const older = inv({ caseId: k.id, total: 2000, paid: 2000, balance: 0, invoiceDate: "2026-04-20" });
+  assert.equal(caseFlags(k, [consult, older, signed], [], null, now).needsSetup, false);
 });
 
 test("runAll: every run is recorded (markRun), even when MyCase has nothing new", async () => {
