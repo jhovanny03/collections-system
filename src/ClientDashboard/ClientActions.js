@@ -1,6 +1,5 @@
-// ✅ Updated ClientActions.js (pause/close/reopen fully aligned)
-import { asDate } from "../utils/dates";
-import React, { useMemo, useState } from "react";
+// src/ClientDashboard/ClientActions.js: Pause / Skip months / Close (skips: SkipMonthsDialog.jsx)
+import React, { useState } from "react";
 import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
 import db from "../firebase";
 import { getActor } from "../auth/actor";
@@ -9,156 +8,13 @@ import {
   Button,
   Tooltip,
   Paper,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Grid,
-  Chip,
-  Typography,
-  Box,
 } from "@mui/material";
 import PauseIcon from "@mui/icons-material/PauseCircle";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import CloseIcon from "@mui/icons-material/HighlightOff";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
-import ClearAllIcon from "@mui/icons-material/ClearAll";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-
-const pad2 = (n) => (n < 10 ? `0${n}` : `${n}`);
-const ymKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
-const ymLabel = (d) =>
-  d.toLocaleString("default", { month: "short", year: "numeric" });
-
-function buildMonthRange(startDate, endDate) {
-  const start = new Date(startDate.getFullYear(), startDate.getMonth(), 1);
-  const end = new Date(endDate.getFullYear(), endDate.getMonth(), 1);
-  const out = [];
-  const cur = asDate(start);
-  while (cur <= end) {
-    out.push(asDate(cur));
-    cur.setMonth(cur.getMonth() + 1);
-  }
-  return out;
-}
-
-// Skip Payments Dialog (unchanged)
-function SkipPaymentsDialog({ open, onClose, client, onSaved }) {
-  const months = useMemo(() => {
-    const today = new Date();
-    const from = new Date(today.getFullYear(), today.getMonth() - 12, 1);
-    const to = new Date(today.getFullYear(), today.getMonth() + 18, 1);
-    return buildMonthRange(from, to);
-  }, []);
-
-  const existing = useMemo(() => new Set(client?.skipMonths || []), [client]);
-  const [selected, setSelected] = useState(() => new Set(existing));
-
-  const toggle = (key) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const selectNone = () => setSelected(new Set());
-  const selectExisting = () => setSelected(new Set(existing));
-  const quickThisMonth = () => {
-    const k = ymKey(new Date());
-    setSelected((prev) => {
-      const next = new Set(prev);
-      next.add(k);
-      return next;
-    });
-  };
-  const quickNext3 = () => {
-    const base = new Date();
-    const nexts = [1, 2, 3].map((i) =>
-      ymKey(new Date(base.getFullYear(), base.getMonth() + i, 1))
-    );
-    setSelected((prev) => {
-      const next = new Set(prev);
-      nexts.forEach((k) => next.add(k));
-      return next;
-    });
-  };
-
-  const handleSave = async () => {
-    if (!client?.id) return;
-    const arr = Array.from(selected).sort();
-    const ref = doc(db, "clients", client.id);
-    await updateDoc(ref, {
-      skipMonths: arr,
-      skipUpdatedAt: serverTimestamp(),
-    });
-    onSaved(arr);
-    onClose();
-  };
-
-  return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
-      <DialogTitle>Skip Payments</DialogTitle>
-      <DialogContent dividers>
-        <Typography variant="body2" sx={{ mb: 2 }}>
-          Select the months you want to <strong>waive</strong>. For these months,
-          the client won’t be billed and any past due for those months will not be counted.
-        </Typography>
-
-        <Stack direction="row" spacing={1} sx={{ mb: 2 }} flexWrap="wrap">
-          <Button onClick={selectExisting} size="small" startIcon={<CheckCircleIcon />}>
-            Load Existing
-          </Button>
-          <Button onClick={quickThisMonth} size="small" startIcon={<CalendarMonthIcon />}>
-            This Month
-          </Button>
-          <Button onClick={quickNext3} size="small" startIcon={<CalendarMonthIcon />}>
-            Next 3 Months
-          </Button>
-          <Button onClick={selectNone} size="small" startIcon={<ClearAllIcon />}>
-            Clear
-          </Button>
-        </Stack>
-
-        <Grid container spacing={1.5}>
-          {months.map((d) => {
-            const key = ymKey(d);
-            const active = selected.has(key);
-            return (
-              <Grid item key={key}>
-                <Chip
-                  label={ymLabel(d)}
-                  variant={active ? "filled" : "outlined"}
-                  color={active ? "warning" : "default"}
-                  onClick={() => toggle(key)}
-                  sx={{ minWidth: 108, justifyContent: "center" }}
-                />
-              </Grid>
-            );
-          })}
-        </Grid>
-
-        <Box sx={{ mt: 2 }}>
-          <Typography variant="caption" color="text.secondary">
-            Selected:
-          </Typography>
-          <Typography variant="body2">
-            {Array.from(selected).length ? Array.from(selected).join(", ") : "None"}
-          </Typography>
-        </Box>
-      </DialogContent>
-
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <Button onClick={handleSave} variant="contained">
-          Save Skips
-        </Button>
-      </DialogActions>
-    </Dialog>
-  );
-}
+import SkipMonthsDialog from "./SkipMonthsDialog";
 
 // ---------- Main Actions ----------
 /** Pause / Skip / Close. `compact` renders small buttons for the profile header. */
@@ -237,11 +93,11 @@ export default function ClientActions({ client, setClient, compact = false }) {
   if (!client?.id) return null;
 
   const skipDialog = (
-    <SkipPaymentsDialog
+    <SkipMonthsDialog
       open={skipOpen}
       onClose={() => setSkipOpen(false)}
       client={client}
-      onSaved={(newSkipMonths) => setClient((c) => ({ ...c, skipMonths: newSkipMonths }))}
+      onSaved={(saved) => setClient((c) => ({ ...c, ...saved }))}
     />
   );
 
@@ -260,7 +116,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
               <Button size="small" variant="outlined" color="warning" startIcon={<PauseIcon />} onClick={pause}>Pause</Button>
             </Tooltip>
           )}
-          <Tooltip title="Waive specific months (not billed, not past due)">
+          <Tooltip title="Move months to the end of the plan (not due now; the plan runs longer)">
             <span>
               <Button size="small" variant="outlined" startIcon={<CalendarMonthIcon />} onClick={() => setSkipOpen(true)} disabled={isClosed}>Skip months</Button>
             </span>
@@ -327,7 +183,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
           </Tooltip>
         )}
 
-        <Tooltip title="Select specific months to waive (no billing for those months)">
+        <Tooltip title="Move months to the end of the plan (not due now; the plan runs longer)">
           <span>
             <Button
               variant="outlined"
@@ -337,7 +193,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
               size="large"
               disabled={isClosed}
             >
-              Skip Payments
+              Skip months
             </Button>
           </span>
         </Tooltip>
@@ -356,14 +212,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
         </Tooltip>
       </Paper>
 
-      <SkipPaymentsDialog
-        open={skipOpen}
-        onClose={() => setSkipOpen(false)}
-        client={client}
-        onSaved={(newSkipMonths) =>
-          setClient((c) => ({ ...c, skipMonths: newSkipMonths }))
-        }
-      />
+      {skipDialog}
     </>
   );
 }

@@ -3,7 +3,7 @@
 // job is one click away. The client document is live (MyCase payments appear on their own).
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams, Link as RouterLink } from "react-router-dom";
-import { Box, Button, Card, Chip, LinearProgress, Stack, Tab, Tabs, Typography, Alert } from "@mui/material";
+import { Box, Button, Card, Chip, LinearProgress, Stack, Tab, Tabs, Tooltip, Typography, Alert } from "@mui/material";
 import OpenInNewRounded from "@mui/icons-material/OpenInNewRounded";
 import ArrowBackRounded from "@mui/icons-material/ArrowBackRounded";
 import db from "../firebase";
@@ -124,7 +124,15 @@ function ClientDashboard() {
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" sx={{ mt: 1.5 }}>
               {client.caseType && <Chip size="small" label={client.caseType} color="primary" variant="outlined" />}
               <Chip size="small" label={status === "active" ? "Active" : status === "paused" ? "Paused" : client.closedBy === "MyCase sync" ? `Closed in MyCase${client.mycaseClosedDate ? ` ${client.mycaseClosedDate}` : ""}` : "Closed"} color={status === "active" ? "success" : status === "paused" ? "warning" : "default"} />
-              {(client.skipMonths || []).length > 0 && <Chip size="small" variant="outlined" color="warning" label={`Skipped: ${client.skipMonths.length} month${client.skipMonths.length === 1 ? "" : "s"}`} />}
+              {(client.skipMonths || []).length > 0 && (
+                <Tooltip title={[...client.skipMonths].sort().map((m) => {
+                  const n = (client.skipNotes || {})[m];
+                  const [y, mo] = m.split("-").map(Number);
+                  return `${new Date(y, mo - 1, 1).toLocaleString("en-US", { month: "short", year: "numeric" })}${n ? ` · ${n.reason}${n.by ? ` (${n.by})` : ""}` : ""}`;
+                }).join("\n")} componentsProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}>
+                  <Chip size="small" variant="outlined" color="info" label={`Skipped: ${client.skipMonths.length} month${client.skipMonths.length === 1 ? "" : "s"} (moved to the end)`} />
+                </Tooltip>
+              )}
               {client.paymentHold?.active && <Chip size="small" label="On hold" color="warning" />}
               {client.awaitingPlan && <Chip size="small" label="Waiting for a plan" color="info" />}
               {client.waitingCertification?.since && <Chip size="small" label={`Waiting for U visa certification since ${client.waitingCertification.since}`} color="info" />}
