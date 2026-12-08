@@ -507,10 +507,25 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
 
 /* --------------------------------- runners --------------------------------- */
 
+/**
+ * The feed is ordered by MyCase's own updated_at, but rows reach the integration's copy
+ * late and out of order (an hourly copy, retries). A row that lands with a time before
+ * our bookmark was skipped for good: 11 invoices of 12/03-12/04/2026 and their cases
+ * never arrived until the bookmark was rewound. Each run starts this far back instead;
+ * re-read rows are overwritten with the same data.
+ */
+const REREAD_HOURS = 6;
+function rewindCursor(cursor, hours = REREAD_HOURS) {
+  if (!cursor || !cursor.after_updated_at) return cursor;
+  const at = new Date(cursor.after_updated_at);
+  if (Number.isNaN(at.getTime())) return cursor;
+  return { after_updated_at: new Date(at.getTime() - hours * 3600 * 1000).toISOString(), after_id: "0" };
+}
+
 /** Pull one feed into the mirror. Returns rows read and case ids touched. */
 async function syncMirror({ store, kind, baseUrl, token, fetchImpl, pageLimit = 1000, maxPages = 200 }) {
   const { path, key } = FEEDS[kind];
-  let cursor = await store.getCursor(kind);
+  let cursor = rewindCursor(await store.getCursor(kind));
   const touched = new Set();
   const ids = new Set();
   let rows = 0;
@@ -621,6 +636,7 @@ module.exports = {
   buildSetupClient,
   splitName,
   syncMirror,
+  rewindCursor,
   runAll,
   caseIdFromLink,
 };
