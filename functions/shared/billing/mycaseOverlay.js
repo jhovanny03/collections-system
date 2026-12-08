@@ -17,11 +17,26 @@
   return m ? m[1] : null;
 } exports.caseIdFromLink = caseIdFromLink;
 
+/** The client's main MyCase case (its case type, stage and title come from it). */
  function caseIdOf(c) {
   if (c.mycaseCaseId) return String(c.mycaseCaseId);
   const m = String(c.myCaseLink || "").match(/court_cases\/(\d+)/);
   return m ? m[1] : null;
 } exports.caseIdOf = caseIdOf;
+
+/**
+ * Every MyCase case the client follows: the main case first, then the others added on
+ * Case Setup ("Add to an existing client") or by merging a duplicate record
+ * (mycaseCaseIds). Each other case's invoices are plans of their own on the client, and
+ * its MyCase payments come to this client.
+ */
+ function caseIdsOf(c) {
+  const out = [];
+  const main = c ? caseIdOf(c) : null;
+  if (main) out.push(main);
+  for (const id of (c && Array.isArray(c.mycaseCaseIds) ? c.mycaseCaseIds : [])) if (id && !out.includes(String(id))) out.push(String(id));
+  return out;
+} exports.caseIdsOf = caseIdsOf;
 
 /** A MyCase mirror payment that is real money received (no failures, refunds, reversals). */
  const isReceived = (p) => p && p.status === "success" && Number(p.amount) > 0 && !/credit|refund|reject|reversal|chargeback/i.test(String(p.type || "")); exports.isReceived = isReceived;

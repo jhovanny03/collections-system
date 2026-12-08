@@ -9,6 +9,21 @@
 // Runs on every MyCase sync for the cases that changed; `all: true` sweeps every case.
 
 const BY = "MyCase sync";
+const { caseIdsOf } = require("./shared/billing/mycaseOverlay");
+
+/**
+ * A client that follows several MyCase cases (mycaseCaseIds) is closed only once EVERY one
+ * of its cases is closed, and reopened when any reopens. One case's view of that, as the
+ * single case closureUpdate() reads. Pure, for tests.
+ */
+function combinedCase(client, caseDocs) {
+  const docs = caseIdsOf(client).map((id) => caseDocs.get(String(id))).filter(Boolean);
+  if (docs.length <= 1) return docs[0] || null;
+  const allClosed = docs.every((d) => String(d.status || "").toLowerCase() === "closed");
+  if (!allClosed) return { ...docs[0], status: "open", closedDate: null };
+  const last = docs.map((d) => d.closedDate).filter(Boolean).sort().pop() || null;
+  return { ...docs[0], status: "closed", closedDate: last };
+}
 
 /** What to write on a client given its MyCase case, or null for nothing. Pure, for tests. */
 function closureUpdate(client, caseDoc, nowIso) {
@@ -53,16 +68,27 @@ async function syncCaseClosures(db, { caseIds = [], clientsByCaseId, all = false
   const ids = all ? [...clientsByCaseId.keys()] : caseIds.filter((id) => clientsByCaseId.has(String(id)));
   const nowIso = new Date().toISOString();
   const out = { closed: 0, reopened: 0, filed: 0, names: [] };
+  const done = new Set();
   for (let i = 0; i < ids.length; i += 300) {
     const chunk = ids.slice(i, i + 300).map(String);
     const snaps = await db.getAll(...chunk.map((id) => db.collection("mycaseCases").doc(id)));
+    const caseDocs = new Map(snaps.filter((s) => s.exists).map((s) => [s.id, s.data()]));
+    // The other cases of clients that follow several, to decide closing on all of them.
+    const missing = new Set();
+    for (const id of chunk) for (const c of clientsByCaseId.get(id) || []) for (const o of caseIdsOf(c)) if (!caseDocs.has(o)) missing.add(o);
+    if (missing.size) (await db.getAll(...[...missing].map((id) => db.collection("mycaseCases").doc(id)))).forEach((s) => s.exists && caseDocs.set(s.id, s.data()));
     const batch = db.batch();
     let writes = 0;
     snaps.forEach((s) => {
       if (!s.exists) return;
       for (const client of clientsByCaseId.get(s.id) || []) {
+        // A client on several cases changed in this run is handled once.
+        if (done.has(client.id)) continue;
+        done.add(client.id);
         const arrayUnion = admin ? admin.firestore.FieldValue.arrayUnion : require("firebase-admin").firestore.FieldValue.arrayUnion;
-        const f = filedUpdate(client, s.data(), nowIso);
+        const main = caseIdsOf(client)[0] === s.id ? s.data() : caseDocs.get(caseIdsOf(client)[0]);
+        // "Filed" follows the client's main case only.
+        const f = main ? filedUpdate(client, main, nowIso) : null;
         if (f) {
           out.filed++;
           if (!dryRun) {
@@ -70,7 +96,7 @@ async function syncCaseClosures(db, { caseIds = [], clientsByCaseId, all = false
             writes++;
           }
         }
-        const r = closureUpdate(client, s.data(), nowIso);
+        const r = closureUpdate(client, combinedCase(client, caseDocs) || s.data(), nowIso);
         if (!r) continue;
         if (r.update.status === "closed") out.closed++;
         else out.reopened++;
@@ -111,4 +137,4 @@ async function clearClosedCaseQueues(db, caseId, caseDoc, nowIso) {
   return n;
 }
 
-module.exports = { closureUpdate, filedUpdate, isFiledName, syncCaseClosures, clearClosedCaseQueues, CLOSED_BY: BY };
+module.exports = { closureUpdate, filedUpdate, combinedCase, isFiledName, syncCaseClosures, clearClosedCaseQueues, CLOSED_BY: BY };

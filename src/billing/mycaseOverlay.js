@@ -16,10 +16,25 @@ export function caseIdFromLink(link) {
   return m ? m[1] : null;
 }
 
+/** The client's main MyCase case (its case type, stage and title come from it). */
 export function caseIdOf(c) {
   if (c.mycaseCaseId) return String(c.mycaseCaseId);
   const m = String(c.myCaseLink || "").match(/court_cases\/(\d+)/);
   return m ? m[1] : null;
+}
+
+/**
+ * Every MyCase case the client follows: the main case first, then the others added on
+ * Case Setup ("Add to an existing client") or by merging a duplicate record
+ * (mycaseCaseIds). Each other case's invoices are plans of their own on the client, and
+ * its MyCase payments come to this client.
+ */
+export function caseIdsOf(c) {
+  const out = [];
+  const main = c ? caseIdOf(c) : null;
+  if (main) out.push(main);
+  for (const id of (c && Array.isArray(c.mycaseCaseIds) ? c.mycaseCaseIds : [])) if (id && !out.includes(String(id))) out.push(String(id));
+  return out;
 }
 
 /** A MyCase mirror payment that is real money received (no failures, refunds, reversals). */

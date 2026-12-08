@@ -2,6 +2,7 @@
 // Firestore-backed store for runImport() / runAll(), plus the Case Setup and review actions.
 
 const { computeImport, caseIdFromLink, classifyPayment, planReversal, replayAllocations } = require("./mycasePayments");
+const { caseIdsOf } = require("./shared/billing/mycaseOverlay");
 const { toMirrorDoc, caseFlags, buildSetupClient, buildIntakeClient, caseTypeFromMyCase, uninvoicedFee, ROLES } = require("./mycaseSync");
 const { plansWithNewInvoice, firstPlanFields } = require("./plans");
 
@@ -56,7 +57,14 @@ function createFirestoreStore(db) {
      */
     async loadClientsForCase(caseId) {
       const id = String(caseId);
-      const list = (await db.collection("clients").where("mycaseCaseId", "==", id).get()).docs
+      // Its main case, or one of the other cases the client follows (mycaseCaseIds).
+      const [main, other] = await Promise.all([
+        db.collection("clients").where("mycaseCaseId", "==", id).get(),
+        db.collection("clients").where("mycaseCaseIds", "array-contains", id).get(),
+      ]);
+      const seen = new Set();
+      const list = [...main.docs, ...other.docs]
+        .filter((d) => (seen.has(d.id) ? false : seen.add(d.id)))
         .map((d) => ({ id: d.id, ...d.data() }))
         .filter((c) => !c.mycaseExcluded);
       return list.length ? new Map([[id, list]]) : new Map();
@@ -69,10 +77,11 @@ function createFirestoreStore(db) {
         const data = d.data();
         // A duplicate billing set aside on "Link problems" is never matched to its case.
         if (data.mycaseExcluded) return;
-        const caseId = data.mycaseCaseId || caseIdFromLink(data.myCaseLink);
-        if (!caseId) return;
-        if (!map.has(caseId)) map.set(caseId, []);
-        map.get(caseId).push({ id: d.id, ...data });
+        // Every case the client follows (main case first): each brings its payments here.
+        for (const caseId of caseIdsOf(data)) {
+          if (!map.has(caseId)) map.set(caseId, []);
+          map.get(caseId).push({ id: d.id, ...data });
+        }
       });
       return map;
     },
@@ -116,7 +125,9 @@ function createFirestoreStore(db) {
           batch.set(s.ref, flags, { merge: true });
           // Records created from MyCase follow MyCase: case type (practice area) and, while
           // no plan is set, the flat fee as the total.
-          const only = tracked.length === 1 ? tracked[0] : null;
+          // Stage, case type and fee follow the client's MAIN case only; another case the
+          // client follows (mycaseCaseIds) only brings its invoices and payments.
+          const only = tracked.length === 1 && caseIdsOf(tracked[0])[0] === s.id ? tracked[0] : null;
           // Where the case is in MyCase (e.g. "Prima Facie Received"), shown on the client.
           if (only) {
             const k = s.data();
@@ -466,12 +477,12 @@ function createFirestoreStore(db) {
 /* ------------------------------- Case Setup ------------------------------- */
 
 /** Import a case's mirrored payment history (oldest first) onto one client. */
-async function importCaseHistory(db, store, client, payments) {
+async function importCaseHistory(db, store, client, payments, caseId = client.mycaseCaseId) {
   const result = { imported: 0, ignored: 0, review: 0 };
   const history = payments
     .filter((p) => p.feed)
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
-  const byCase = new Map([[String(client.mycaseCaseId), [client]]]);
+  const byCase = new Map([[String(caseId), [client]]]);
   for (const p of history) {
     const decision = classifyPayment(p.feed, byCase);
     if (decision.action === "ignore") { result.ignored++; continue; }
@@ -605,6 +616,122 @@ async function setupCase(db, { caseId, roles, plans, by, services = {}, waitingC
 }
 
 /**
+ * Case Setup, "Add to an existing client": the client takes over this MyCase case too
+ * (functions/multiCase.js). Its invoices are tagged like a new case; the plans and the
+ * initial payment are added to the client, and the case's payment history is imported.
+ */
+async function addCaseToClient(db, { caseId, clientId, roles, plans, by, fullDueDates = {} }) {
+  const { addCaseFields } = require("./multiCase");
+  const store = createFirestoreStore(db);
+  const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
+  const [caseSnap, clientSnap] = await Promise.all([caseRef.get(), db.collection("clients").doc(String(clientId)).get()]);
+  if (!caseSnap.exists) throw new Error("Case not found in the MyCase mirror.");
+  if (!clientSnap.exists) throw new Error("Client record not found.");
+  const tracked = ((await store.loadClientsForCase(caseId)).get(String(caseId)) || []).filter((c) => c.id !== clientSnap.id);
+  if (tracked.length) {
+    const names = tracked.map((c) => `${c.firstName || ""} ${c.lastName || ""}`.trim()).join(", ");
+    throw new Error(`This case already has a Collections record (${names}). Merge that record from the client page instead.`);
+  }
+  const client = { id: clientSnap.id, ...clientSnap.data() };
+  if (String(client.status || "").toLowerCase() === "closed") throw new Error("That client is closed. Reopen it first.");
+
+  const { invoices, payments } = await caseData(db, caseId);
+  const built = buildSetupClient({ caseDoc: caseSnap.data(), invoices, roles, plans, payments, by, fullDueDates });
+  const at = new Date().toISOString();
+  const fields = addCaseFields(client, built, { caseId, caseDoc: caseSnap.data(), by: by || "Case Setup", at });
+  const { FieldValue } = require("firebase-admin").firestore;
+  await db.collection("clients").doc(client.id).update({
+    ...fields,
+    communicationLogs: FieldValue.arrayUnion({
+      message: `MyCase case added: ${caseSnap.data().name || caseId} (its invoices and payments now count here).`,
+      timestamp: at, user: by || "Case Setup",
+    }),
+  });
+  await caseRef.set({ trackedClientId: client.id, needsSetup: false, needsPlan: false, autoCreate: false }, { merge: true });
+  const result = { clientId: client.id, ...(await importCaseHistory(db, store, { ...client, ...fields }, payments, caseId)) };
+  result.reviewsSettled = await retryCaseReviews(db, caseId);
+  await store.refreshCases([String(caseId)], await store.loadClientsForCase(caseId));
+  return result;
+}
+
+/**
+ * "Merge into this client" (client page): a duplicate record that follows another MyCase
+ * case of the same person. Its case, invoice tags and plans move to the target client and
+ * the case's MyCase payments are imported there. The duplicate is closed (kept for audit,
+ * its payments set aside so they are not counted twice) and never matched to MyCase again.
+ * Only in the rebuild database: it deletes the duplicate's ledger rows.
+ */
+async function mergeClientInto(db, { targetId, sourceId, by }) {
+  assertRebuildDatabase(db);
+  const { addCaseFields } = require("./multiCase");
+  if (!targetId || !sourceId || targetId === sourceId) throw new Error("Choose two different client records.");
+  const store = createFirestoreStore(db);
+  const [tSnap, sSnap] = await Promise.all([db.collection("clients").doc(targetId).get(), db.collection("clients").doc(sourceId).get()]);
+  if (!tSnap.exists || !sSnap.exists) throw new Error("Client record not found.");
+  const target = { id: tSnap.id, ...tSnap.data() };
+  const source = { id: sSnap.id, ...sSnap.data() };
+  if (String(target.status || "").toLowerCase() === "closed") throw new Error("This client is closed. Reopen it first.");
+  if (source.mergedInto) throw new Error("That record was already merged.");
+  const srcCases = caseIdsOf(source);
+  if (srcCases.length !== 1) throw new Error(srcCases.length ? "That record follows several MyCase cases; it can't be merged." : "That record has no MyCase case.");
+  const caseId = srcCases[0];
+  const caseSnap = await db.collection(MIRROR.cases).doc(caseId).get();
+  if (!caseSnap.exists) throw new Error("Its MyCase case is not in the mirror yet.");
+
+  const { invoices, payments } = await caseData(db, caseId);
+  const live = invoices.filter((i) => i.status !== "draft");
+  const roles = {};
+  for (const inv of live) if ((source.invoiceRoles || {})[inv.id]) roles[inv.id] = source.invoiceRoles[inv.id];
+  const untagged = live.filter((i) => !roles[i.id]);
+  if (untagged.length) throw new Error(`Tag invoice ${untagged.map((i) => i.number || i.id).join(", ")} on that record first (Case Setup).`);
+  const srcPlans = (source.plans || []).filter((p) => roles[String(p.invoiceId)] === "installment");
+  const fullDueDates = {};
+  if (source.payInFullDue) for (const inv of live) if (roles[inv.id] === "full") fullDueDates[inv.id] = source.payInFullDue;
+  const built = buildSetupClient({
+    caseDoc: caseSnap.data(), invoices, roles, payments, by, fullDueDates,
+    plans: srcPlans.map((p) => ({ invoiceId: p.invoiceId, monthlyAmount: p.monthlyAmount, startDate: p.startDate })),
+  });
+  const at = new Date().toISOString();
+  const fields = addCaseFields(target, built, { caseId, caseDoc: caseSnap.data(), by: by || "Merge", at, plans: srcPlans });
+
+  // The duplicate's MyCase payments are imported again on the target: free their ledger ids.
+  const refs = [];
+  for (const col of ["payments", "paymentAllocations"]) {
+    (await db.collection(col).where("clientId", "==", source.id).get()).forEach((d) => refs.push(d.ref));
+  }
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = db.batch();
+    refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+    await batch.commit();
+  }
+  const { FieldValue } = require("firebase-admin").firestore;
+  const sName = `${source.firstName || ""} ${source.lastName || ""}`.trim();
+  const tName = `${target.firstName || ""} ${target.lastName || ""}`.trim();
+  const notes = [...(source.communicationLogs || []), ...(source.communicationLog || [])]
+    .map((l) => ({ ...l, message: `[from ${sName}] ${l.message || l.note || ""}` }));
+  await db.collection("clients").doc(target.id).update({
+    ...fields,
+    mergedRecords: FieldValue.arrayUnion({ clientId: source.id, name: sName, caseId, at, by: by || "Merge" }),
+    communicationLogs: FieldValue.arrayUnion(...notes, {
+      message: `Merged ${sName}'s record (MyCase case ${caseSnap.data().name || caseId}) into this client.`,
+      timestamp: at, user: by || "Merge",
+    }),
+  });
+  await db.collection("clients").doc(source.id).update({
+    status: "closed", closedAt: at, closedBy: by || "Merge", closedReason: `Merged into ${tName}`,
+    mergedInto: target.id, mergedAt: at,
+    mycaseExcluded: true, mycaseExcludedReason: `Merged into ${target.id}`,
+    mergedPayments: source.payments || [], payments: [],
+    communicationLogs: FieldValue.arrayUnion({ message: `Merged into ${tName}: its case, plans and payments are there now.`, timestamp: at, user: by || "Merge" }),
+  });
+  await db.collection(MIRROR.cases).doc(caseId).set({ trackedClientId: target.id }, { merge: true });
+  const result = { clientId: target.id, caseId, ...(await importCaseHistory(db, store, { ...target, ...fields }, payments, caseId)) };
+  result.reviewsSettled = await retryCaseReviews(db, caseId);
+  await store.refreshCases([caseId], await store.loadClientsForCase(caseId));
+  return result;
+}
+
+/**
  * Which service each invoice is for ({ invoiceId: "Removal defense" }): stored on the
  * client as invoiceServices and on that invoice's plan. "Main case" is the default and
  * is not stored.
@@ -682,6 +809,11 @@ async function retagCase(db, { caseId, roles, plans, by, services = {}, fullDueD
   if (!clientId || clientId === "multiple") throw new Error("This case is not linked to exactly one client.");
   const clientSnap = await db.collection("clients").doc(clientId).get();
   if (!clientSnap.exists) throw new Error("Client record not found.");
+  // A rebuild starts the client over from ONE case, which would drop the other cases'
+  // plans and payments. Their new invoices are tagged on MyCase Review instead.
+  if (caseIdsOf(clientSnap.data()).length > 1) {
+    throw new Error("This client follows more than one MyCase case, so it can't be rebuilt from one case. Tag new invoices on MyCase Review.");
+  }
 
   const invoices = (await db.collection(MIRROR.invoices).where("caseId", "==", String(caseId)).get()).docs.map((d) => d.data());
   const payments = (await db.collection(MIRROR.payments).where("caseId", "==", String(caseId)).get()).docs
@@ -863,6 +995,6 @@ async function dismissReviewItem(db, reviewId, byEmail) {
 }
 
 module.exports = {
-  createFirestoreStore, setupCase, createIntakeClient, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem,
+  createFirestoreStore, setupCase, addCaseToClient, mergeClientInto, createIntakeClient, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem,
   retagCase, writeRebuild, assertRebuildDatabase, REBUILD_DATABASE,
 };

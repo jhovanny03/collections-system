@@ -718,7 +718,7 @@ exports.refreshFollowUpsCron = onSchedule(
 const { defineSecret, defineString } = require("firebase-functions/params");
 const { runAll } = require("./mycaseSync");
 const {
-  createFirestoreStore, setupCase, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem, retagCase,
+  createFirestoreStore, setupCase, addCaseToClient, mergeClientInto, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem, retagCase,
 } = require("./mycasePaymentsStore");
 const { linkClientToCase, keepRecordForCase } = require("./linkIssues");
 
@@ -1049,6 +1049,20 @@ exports.setupMyCaseCase = functions.runWith(CASE_SETUP_WARM).https.onCall(async 
   if (!/^\d+$/.test(caseId)) {
     throw new functions.https.HttpsError("invalid-argument", "caseId required.");
   }
+  // "Add to an existing client": the case joins a client the person already has.
+  const existingClientId = String((data && data.existingClientId) || "");
+  if (existingClientId) {
+    if (existingClientId.includes("/")) throw new functions.https.HttpsError("invalid-argument", "Bad client id.");
+    try {
+      return await addCaseToClient(appDb(), {
+        caseId, clientId: existingClientId,
+        roles: (data && data.roles) || {}, plans: (data && data.plans) || [],
+        fullDueDates: (data && data.fullDueDates) || {}, by: email,
+      });
+    } catch (err) {
+      throw new functions.https.HttpsError("failed-precondition", err.message || "Could not add the case.");
+    }
+  }
   try {
     return await setupCase(appDb(), {
       caseId,
@@ -1062,6 +1076,22 @@ exports.setupMyCaseCase = functions.runWith(CASE_SETUP_WARM).https.onCall(async 
   } catch (err) {
     // Validation messages from buildSetupClient are written for billing to read.
     throw new functions.https.HttpsError("failed-precondition", err.message || "Setup failed.");
+  }
+});
+
+/* Client page, "Merge a duplicate": another record of the same person (another MyCase case)
+ * moves into this client; the duplicate is closed and kept for audit. */
+exports.mergeClientRecords = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
+  const email = await requireEditor(context);
+  const targetId = String((data && data.targetId) || "");
+  const sourceId = String((data && data.sourceId) || "");
+  if (!targetId || !sourceId || targetId.includes("/") || sourceId.includes("/")) {
+    throw new functions.https.HttpsError("invalid-argument", "targetId and sourceId required.");
+  }
+  try {
+    return await mergeClientInto(appDb(), { targetId, sourceId, by: email });
+  } catch (err) {
+    throw new functions.https.HttpsError("failed-precondition", err.message || "Could not merge.");
   }
 });
 
@@ -1106,13 +1136,17 @@ exports.terminationWorkDone = functions
     if (!email) throw new functions.https.HttpsError("permission-denied", "Terminations access required.");
     const clientId = String((data && data.clientId) || "");
     if (!clientId || clientId.includes("/")) throw new functions.https.HttpsError("invalid-argument", "clientId required.");
-    const { caseIdOf, fetchCaseWork } = require("./terminations");
+    const { fetchCaseWork, combineWork } = require("./terminations");
+    const { caseIdsOf } = require("./shared/billing/mycaseOverlay");
     const snap = await appDb().doc(`clients/${clientId}`).get();
     if (!snap.exists) throw new functions.https.HttpsError("not-found", "Client not found.");
-    const caseId = caseIdOf(snap.data());
-    if (!caseId) throw new functions.https.HttpsError("failed-precondition", "This client has no MyCase case link.");
+    // Every case the client follows (a client can follow several: mycaseCaseIds).
+    const caseIds = caseIdsOf(snap.data());
+    if (!caseIds.length) throw new functions.https.HttpsError("failed-precondition", "This client has no MyCase case link.");
     try {
-      return await fetchCaseWork({ baseUrl: MYCASE_FEED_URL.value(), token: MYCASE_FEED_TOKEN.value(), caseId });
+      const work = [];
+      for (const caseId of caseIds) work.push(await fetchCaseWork({ baseUrl: MYCASE_FEED_URL.value(), token: MYCASE_FEED_TOKEN.value(), caseId }));
+      return combineWork(work);
     } catch (e) {
       if (e.code === "unavailable") throw new functions.https.HttpsError("unavailable", e.message);
       console.error("terminationWorkDone", e);

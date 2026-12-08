@@ -43,4 +43,28 @@ async function fetchCaseWork({ baseUrl, token, caseId, fetchImpl = fetch }) {
   };
 }
 
-module.exports = { caseIdOf, fetchCaseWork };
+/** Work on several cases of one client (mycaseCaseIds), added up. Pure, for tests. */
+function combineWork(list) {
+  if (list.length === 1) return list[0];
+  const byActivity = new Map();
+  for (const w of list) {
+    for (const r of w.byActivity || []) {
+      const cur = byActivity.get(r.activity) || { activity: r.activity, entries: 0, hours: 0, amount: 0 };
+      cur.entries += r.entries; cur.hours += r.hours; cur.amount += r.amount;
+      byActivity.set(r.activity, cur);
+    }
+  }
+  const sum = (k) => list.reduce((s, w) => s + (Number(w[k]) || 0), 0);
+  const dates = (k) => list.map((w) => w[k]).filter(Boolean).sort();
+  return {
+    caseId: list.map((w) => w.caseId).join(","),
+    caseIds: list.map((w) => w.caseId),
+    entries: sum("entries"), hours: sum("hours"), amount: sum("amount"),
+    expenses: sum("expenses"), expenseEntries: sum("expenseEntries"),
+    byActivity: [...byActivity.values()],
+    firstDate: dates("firstDate")[0] || null,
+    lastDate: dates("lastDate").pop() || null,
+  };
+}
+
+module.exports = { caseIdOf, fetchCaseWork, combineWork };

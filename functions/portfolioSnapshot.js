@@ -144,9 +144,10 @@ function batchRows(rows, maxBytes = MAX_BATCH_BYTES) {
 
 /** This month in MyCase: money received, and what landed on cases not in Collections. */
 async function mycaseMonth(db, docs, now, cases = new Map()) {
-  const { isReceived, caseIdOf } = require("./shared/billing/mycaseOverlay");
+  const { isReceived, caseIdsOf } = require("./shared/billing/mycaseOverlay");
   const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  const tracked = new Set(docs.filter((c) => !c.mycaseExcluded).map(caseIdOf).filter(Boolean));
+  // Every case a client follows (a client can follow several: mycaseCaseIds).
+  const tracked = new Set(docs.filter((c) => !c.mycaseExcluded).flatMap(caseIdsOf));
   const out = { ym, received: 0, count: 0, notInApp: 0, notInAppCount: 0, newCases: { amount: 0, count: 0, cases: 0, removal: 0 } };
   const newCaseIds = new Set();
   const snap = await db.collection("mycasePayments").where("date", ">=", `${ym}-01`).select("caseId", "date", "amount", "status", "type").get();
@@ -177,16 +178,17 @@ async function mycaseMonth(db, docs, now, cases = new Map()) {
 /** Failed MyCase charges for this month and the 2 before (functions/failedPayments.js). */
 async function failedPaymentsFor(db, docs, rows, listMonths, cases, now) {
   const { failedPaymentsReport } = require("./failedPayments");
-  const { caseIdOf } = require("./shared/billing/mycaseOverlay");
+  const { caseIdsOf } = require("./shared/billing/mycaseOverlay");
   const ym = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   const months = [2, 1, 0].map((n) => ym(new Date(now.getFullYear(), now.getMonth() - n, 1)));
   const rowById = new Map(rows.map((r) => [r.id, r]));
   const byCase = new Map();
   for (const c of docs) {
-    const id = caseIdOf(c);
     const row = rowById.get(c.id);
-    if (!id || !row || c.mycaseExcluded || String(row.status || "").toLowerCase() === "closed") continue;
-    if (!byCase.has(String(id))) byCase.set(String(id), { row, client: c, onListMonths: new Set(listMonths.get(c.id) || []) });
+    if (!row || c.mycaseExcluded || String(row.status || "").toLowerCase() === "closed") continue;
+    for (const id of caseIdsOf(c)) {
+      if (!byCase.has(String(id))) byCase.set(String(id), { row, client: c, onListMonths: new Set(listMonths.get(c.id) || []) });
+    }
   }
   const snap = await db.collection("mycasePayments").where("date", ">=", `${months[0]}-01`)
     .select("caseId", "date", "amount", "status", "type", "feed.notes", "feed.client_name", "feed.transaction_type").get();

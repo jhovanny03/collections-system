@@ -222,8 +222,13 @@ function amountFor(c, schedule, date) {
  function allocationForMonth(client, ym, asOf = new Date()) {
   if (String(client.status || "").toLowerCase() === "closed") return [];
   const out = [];
+  // The month's installment is due on the 15th: build the plan through the end of `ym`
+  // (payments still up to `asOf`), so a month still in progress shows what came in so far.
+  const [y, mo] = ym.split("-").map(Number);
+  const monthEnd = new Date(y, mo, 0, 23, 59, 59);
+  const through = monthEnd > asOf ? monthEnd : asOf;
   for (const v of _plans.planViews.call(void 0, client)) {
-    const months = planLedger(v, asOf).months;
+    const months = planLedger(v, through, asOf).months;
     const i = months.findIndex((x) => x.ym === ym);
     const m = months[i];
     // Up to date going into the month (every earlier installment paid): the clients the
@@ -234,6 +239,42 @@ function amountFor(c, schedule, date) {
   }
   return out;
 } exports.allocationForMonth = allocationForMonth;
+
+/**
+ * Catch-up payments: money received in month `ym` that paid installments of earlier months
+ * the client still owed (Home's "Older months"). Payments up to the end of `ym`, or `asOf`
+ * for the month in progress. Returns null when none of the month's money went to older months.
+ *   toOlder    paid toward earlier months     monthsCovered  those months (oldest first)
+ *   toThis     paid toward month `ym` itself   payments       [{date, amount}] of the month
+ */
+ function catchUpForMonth(client, ym, asOf = new Date()) {
+  if (String(client.status || "").toLowerCase() === "closed") return null;
+  const [y, mo] = ym.split("-").map(Number);
+  const monthStart = new Date(y, mo - 1, 1);
+  const monthEnd = new Date(y, mo, 0, 23, 59, 59);
+  const cutoff = monthEnd < asOf ? monthEnd : asOf;
+  const out = { toOlder: 0, toThis: 0, monthsCovered: new Set(), payments: new Map() };
+  for (const v of _plans.planViews.call(void 0, client)) {
+    for (const m of planLedger(v, monthEnd, cutoff).months) {
+      for (const piece of m.pieces || []) {
+        if (piece.date < monthStart || piece.date > monthEnd) continue;
+        const day = piece.date.toISOString ? `${piece.date.getFullYear()}-${String(piece.date.getMonth() + 1).padStart(2, "0")}-${String(piece.date.getDate()).padStart(2, "0")}` : String(piece.date);
+        out.payments.set(day, (out.payments.get(day) || 0) + piece.amount);
+        if (m.ym < ym) {
+          out.toOlder += piece.amount;
+          out.monthsCovered.add(m.ym);
+        } else if (m.ym === ym) out.toThis += piece.amount;
+      }
+    }
+  }
+  if (out.toOlder <= 0.005) return null;
+  return {
+    toOlder: out.toOlder,
+    toThis: out.toThis,
+    monthsCovered: [...out.monthsCovered].sort(),
+    payments: [...out.payments.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, amount]) => ({ date, amount })),
+  };
+} exports.catchUpForMonth = catchUpForMonth;
 
 /**
  * Installment money received this month (payment plans only: initial payments are left

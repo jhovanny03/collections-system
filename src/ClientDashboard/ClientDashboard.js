@@ -15,7 +15,8 @@ import { amountOn, stretches } from "../billing/amountChange";
 import { StatCard, Tiles } from "../ui/kit";
 import { callLink, displayPhone, ago } from "../billing/contact";
 import PhoneRounded from "@mui/icons-material/PhoneRounded";
-import { withMyCasePayments, caseIdOf } from "../billing/mycaseOverlay";
+import { withMyCasePayments, caseIdOf, caseIdsOf } from "../billing/mycaseOverlay";
+import MergeClientDialog from "./MergeClientDialog";
 
 import ProfileOverview from "./ProfileOverview";
 import PaymentsList from "./PaymentsList";
@@ -46,6 +47,7 @@ function ClientDashboard() {
   // Admin fix: re-tag this client's MyCase invoices (wrong plan, wrong service...).
   const [fixCase, setFixCase] = useState(null);
   const [fixNote, setFixNote] = useState("");
+  const [mergeOpen, setMergeOpen] = useState(false);
   const editor = isEditorOrHigher();
   const [client, setClient] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -67,18 +69,20 @@ function ClientDashboard() {
   // count in the figures here like everywhere else; the team still logs them below.
   // Worked out from the live client, so a payment typed in a moment ago matches at once.
   // This month's MyCase payments on this case only (live), for any the sync has not stored yet.
-  const caseId = client ? caseIdOf(client) : null;
+  // Every MyCase case the client follows (a second case, e.g. an N400 after an I-751).
+  const caseKey = client ? caseIdsOf(client).join(",") : "";
   const [caseLive, setCaseLive] = useState([]);
   useEffect(() => {
-    if (!caseId) return setCaseLive([]);
+    const ids = caseKey ? caseKey.split(",").slice(0, 10) : [];
+    if (!ids.length) return setCaseLive([]);
     const now = new Date();
     const first = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
     return onSnapshot(
-      query(collection(db, "mycasePayments"), where("caseId", "==", caseId)),
+      query(collection(db, "mycasePayments"), ids.length === 1 ? where("caseId", "==", ids[0]) : where("caseId", "in", ids)),
       (s) => setCaseLive(s.docs.map((d) => ({ id: String(d.data().id || d.id), ...d.data() })).filter((p) => String(p.date || "") >= first)),
       () => setCaseLive([])
     );
-  }, [caseId]);
+  }, [caseKey]);
   const billing = useMemo(() => (client ? withMyCasePayments(client, caseLive) : null), [client, caseLive]);
   const row = useMemo(() => (billing ? clientRows([billing])[0] : null), [billing]);
   const tabs = TABS.filter((t) => editor || !t.editor);
@@ -142,6 +146,12 @@ function ClientDashboard() {
               {client.callStats?.missedCallback && <Chip size="small" label="Called us, missed: call back" color="secondary" />}
               <Chip size="small" variant="outlined" label={row?.source === "Typed by hand" ? "Payments typed by hand (no MyCase link)" : row?.source === "MyCase, invoices to tag" ? "Payments from MyCase · invoices to tag" : "Payments sync from MyCase"} />
               {client.caseStatus && <Chip size="small" variant="outlined" label={`Case: ${client.caseStatus}`} />}
+              {Object.entries(client.otherCases || {}).map(([id, oc]) => (
+                <Chip key={id} size="small" variant="outlined" color="primary" component="a" clickable target="_blank" rel="noopener noreferrer"
+                  href={`https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/${id}`}
+                  label={`Also: ${oc.caseType || oc.name || `case ${id}`}`} />
+              ))}
+              {client.mergedInto && <Chip size="small" color="default" label="Merged into another record" component={RouterLink} clickable to={`/client/${client.mergedInto}`} />}
               {client.mycaseStage && (
                 <Chip size="small" variant="outlined" color={String(client.mycaseCaseStatus || "").toLowerCase() === "closed" ? "default" : "info"}
                   label={`MyCase: ${client.mycaseStage}${String(client.mycaseCaseStatus || "").toLowerCase() === "closed" ? " (closed)" : ""}`} />
@@ -167,6 +177,12 @@ function ClientDashboard() {
                   else setFixNote("This client's MyCase case is not in the sync yet.");
                 }}>
                 Fix invoices &amp; plans
+              </Button>
+            )}
+            {editor && caseIdOf(client) && status !== "closed" && !client.mergedInto && (
+              <Button size="small" color="warning" onClick={() => setMergeOpen(true)}
+                title="The same person was set up twice, once per MyCase case: bring the other record in here.">
+                Merge a duplicate record
               </Button>
             )}
             {fixNote && <Typography variant="caption" color="text.secondary">{fixNote}</Typography>}
@@ -240,6 +256,7 @@ function ClientDashboard() {
         </>
       )}
       {tab === "letters" && <LetterDrafter client={billing} />}
+      {mergeOpen && <MergeClientDialog open client={client} onClose={() => setMergeOpen(false)} />}
       {fixCase && (
         <SetupDialog kase={fixCase} mode="fix" onClose={() => setFixCase(null)}
           onDone={(k, data) => { setFixCase(null); setFixNote(`Saved: plans and payments rebuilt from MyCase (${data?.imported ?? 0} payments).`); }} />

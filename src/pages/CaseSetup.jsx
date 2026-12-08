@@ -6,8 +6,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Alert, Box, Button, Card, Checkbox, Chip, CircularProgress, FormControlLabel, LinearProgress, Dialog, DialogActions, DialogContent,
-  DialogTitle, InputAdornment, Link, MenuItem, Paper, Select, Stack, TablePagination, TextField, Typography,
+  DialogTitle, InputAdornment, Link, MenuItem, Paper, Radio, RadioGroup, Select, Stack, TablePagination, TextField, Typography,
 } from "@mui/material";
+import ClientPicker, { clientLabel } from "../ClientDashboard/ClientPicker";
 import { collection, doc, getCountFromServer, getDoc, getDocs, onSnapshot, query, where } from "firebase/firestore";
 import { alpha, useTheme } from "@mui/material/styles";
 import SearchRounded from "@mui/icons-material/SearchRounded";
@@ -96,6 +97,12 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
   const fix = mode === "fix";
   const retag = mode === "retag" || fix;
   const planMode = mode === "plan";
+  // New case of a person who is already a client (e.g. an N400 after an I-751): the case
+  // joins that client instead of creating a second record (functions/multiCase.js).
+  const canJoin = mode === "setup";
+  const [joinMode, setJoinMode] = useState("new");
+  const [joinClient, setJoinClient] = useState(null);
+  const joining = canJoin && joinMode === "existing";
 
   useEffect(() => {
     let live = true;
@@ -154,8 +161,10 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
       // Every installment invoice, the main plan included (retag: its amount and start can change).
       const installmentIds = Object.keys(roles).filter((id) => roles[id] === "installment");
       const fn = httpsCallable(getFunctions(app), retag ? "retagMyCaseClient" : "setupMyCaseCase", { timeout: 300000 });
+      if (joining && !joinClient) throw new Error("Choose the client this case belongs to.");
       const { data } = await fn({
         caseId: kase.id,
+        ...(joining ? { existingClientId: joinClient.id } : {}),
         roles,
         services,
         ...(retag ? {} : { waitingCertification: uvisa }),
@@ -211,8 +220,22 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
           {planMode && " This client was created from intake's initial-payment invoice; the payments already counted stay as they are."}
         </Typography>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
-        {!retag && <CaseTypeLine kase={kase} />}
-        {!retag && (
+        {canJoin && (
+          <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+            <RadioGroup row value={joinMode} onChange={(e) => setJoinMode(e.target.value)}>
+              <FormControlLabel value="new" control={<Radio size="small" />} label="New client" />
+              <FormControlLabel value="existing" control={<Radio size="small" />} label="Add to an existing client (same person, another case)" />
+            </RadioGroup>
+            {joining && (
+              <Box sx={{ mt: 1 }}>
+                <ClientPicker value={joinClient} onChange={setJoinClient} names={kase.clientNames || [kase.name]} label="Existing client"
+                  helper="This case's invoices become separate plans on that client, and its MyCase payments go there. No second record is created." />
+              </Box>
+            )}
+          </Paper>
+        )}
+        {!retag && !joining && <CaseTypeLine kase={kase} />}
+        {!retag && !joining && (
           <FormControlLabel sx={{ mb: 1.5, alignItems: "flex-start" }}
             control={<Checkbox checked={uvisa} onChange={(e) => setUvisa(e.target.checked)} sx={{ pt: 0.25 }} />}
             label={<Box><Typography variant="body2" fontWeight={800}>U visa: waiting for the certification</Typography>
@@ -243,7 +266,7 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
                     <MenuItem value="" disabled>Choose type…</MenuItem>
                     {Object.entries(ROLE_LABEL).map(([v, l]) => <MenuItem key={v} value={v}>{l}</MenuItem>)}
                   </Select>
-                  {(roles[inv.id] === "initial" || roles[inv.id] === "installment" || roles[inv.id] === "full") && (
+                  {!joining && (roles[inv.id] === "initial" || roles[inv.id] === "installment" || roles[inv.id] === "full") && (
                     <Select size="small" value={services[inv.id] || "Main case"} sx={{ minWidth: 190 }}
                       onChange={(e) => setServices((x) => ({ ...x, [inv.id]: e.target.value }))}>
                       {SERVICES.map((x) => <MenuItem key={x} value={x}>{x}</MenuItem>)}
@@ -299,8 +322,9 @@ export function SetupDialog({ kase, mode = "setup", onClose, onDone }) {
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} disabled={saving}>Cancel</Button>
-        <Button variant="contained" onClick={save} disabled={saving || !invoices?.length}>
-          {saving ? "Saving…" : fix ? "Save and rebuild plans" : retag ? "Save tags and rebuild payments" : planMode ? "Save plan and import payments" : "Create client and import payments"}
+        <Button variant="contained" onClick={save} disabled={saving || !invoices?.length || (joining && !joinClient)}>
+          {saving ? "Saving…" : fix ? "Save and rebuild plans" : retag ? "Save tags and rebuild payments" : planMode ? "Save plan and import payments"
+            : joining ? (joinClient ? `Add case to ${clientLabel(joinClient)}` : "Choose the client") : "Create client and import payments"}
         </Button>
       </DialogActions>
     </Dialog>
