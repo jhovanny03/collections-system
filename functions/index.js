@@ -1,3 +1,8 @@
+// The firm's day is Eastern time. Servers run on UTC, so without this "today" (Collected
+// today, promises due today, this week / month in the prepared figures) rolled over at
+// 7-8 PM Eastern. The shared billing math already runs on Eastern time in the browser.
+process.env.TZ = "America/New_York";
+
 // ---------- Core Firebase Admin & Functions (v1 compat) ----------
 const functions = require("firebase-functions/v1"); // v1 compat
 const admin = require("firebase-admin");
