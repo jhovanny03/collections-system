@@ -201,6 +201,13 @@ async function combineDuplicateRecord(db, { keepId, dupId, by = null, dryRun = f
     related[col] = list.length;
     for (const d of list) relatedOps.push({ kind: "update", ref: d.ref, data: { clientId: keep.id, clientName: keepName } });
   }
+  // Calls (RingCentral) counted for the duplicate count for the kept record from now on.
+  const rcCalls = (await db.collection("ringcentralCalls").where("clientIds", "array-contains", dup.id).get()).docs;
+  related.ringcentralCalls = rcCalls.length;
+  for (const d of rcCalls) {
+    const ids = [...new Set((d.data().clientIds || []).map((id) => (id === dup.id ? keep.id : id)))];
+    relatedOps.push({ kind: "update", ref: d.ref, data: { clientIds: ids } });
+  }
   const tasks = await docsWhere(db, "tasks", "itemId", dup.id);
   related.tasks = tasks.length;
   for (const d of tasks) relatedOps.push({ kind: "update", ref: d.ref, data: { itemId: keep.id, itemKey: `${d.data().kind}:${keep.id}` } });

@@ -242,6 +242,10 @@ async function importCalls(db, { token, since, now = new Date(), fetchImpl = fet
     await ref.set({ ...call, clientIds: ids, importedAt }, { merge: true });
   }
 
+  // Calls from the last weeks counted for nobody (the number was not a client's yet when
+  // the call came in), or only for a record since combined into another: match them again.
+  const rematched = await rematchCalls(db, { byPhone, now, FieldValue, touched });
+
   // Refresh the summary on every client that had a call in this window, and their item on
   // this month's follow-up list (calls from the 16th on).
   const cohortId = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -270,7 +274,55 @@ async function importCalls(db, { token, since, now = new Date(), fetchImpl = fet
   } else {
     await posRef.set({ lastTo: now.toISOString(), lastRunAt: now.toISOString(), lastRead: records.length, truncated: false }, { merge: true });
   }
-  return { read: records.length, billing: calls.length, matched, unmatched, clientsUpdated: touched.size, followUps, truncated: !!records.truncated };
+  return { read: records.length, billing: calls.length, matched, unmatched, rematched, clientsUpdated: touched.size, followUps, truncated: !!records.truncated };
+}
+
+/** How far back the import re-checks calls that matched no client. */
+const REMATCH_DAYS = 90;
+
+/**
+ * Re-match stored calls from the last REMATCH_DAYS with today's phone numbers:
+ *  - a call counted for nobody gets the open clients that now have its number;
+ *  - a call counted for a record closed as a duplicate (mergedInto) moves to the kept record.
+ * Adds the call's log line to each newly matched client and marks them in `touched` so
+ * their call summary is refreshed. Returns how many calls changed.
+ */
+async function rematchCalls(db, { byPhone, now, FieldValue, touched }) {
+  const since = new Date(now.getTime() - REMATCH_DAYS * 864e5).toISOString();
+  const open = new Set([...byPhone.values()].flat());
+  const mergedInto = new Map();
+  const target = async (id) => {
+    if (open.has(id)) return id;
+    if (!mergedInto.has(id)) {
+      const c = (await db.doc(`clients/${id}`).get()).data() || {};
+      mergedInto.set(id, c.mergedInto || null);
+    }
+    return mergedInto.get(id) || id;
+  };
+  let changed = 0;
+  const snap = await db.collection("ringcentralCalls").where("at", ">=", since).get();
+  for (const d of snap.docs) {
+    const call = d.data();
+    if (!call || !call.id || call.at < since) continue;
+    const cur = call.clientIds || [];
+    let next;
+    if (!cur.length) next = byPhone.get(call.phone) || [];
+    else {
+      next = [];
+      for (const id of cur) next.push(await target(id));
+      next = [...new Set(next)];
+    }
+    if (!next.length || (next.length === cur.length && next.every((id) => cur.includes(id)))) continue;
+    const entry = { message: logLine(call), timestamp: call.at, user: call.by, source: "ringcentral", callId: call.id };
+    // Log line first, call doc last (same order as the import, so a crash is repaired next run).
+    for (const id of next.filter((x) => !cur.includes(x))) {
+      await db.doc(`clients/${id}`).update({ communicationLogs: FieldValue.arrayUnion(entry) });
+    }
+    await db.collection("ringcentralCalls").doc(call.id).set({ clientIds: next, rematchedAt: now.toISOString() }, { merge: true });
+    next.forEach((id) => touched.add(id));
+    changed++;
+  }
+  return changed;
 }
 
 /**
@@ -302,4 +354,4 @@ function followUpUpdate(item, calls, sinceIso) {
   return same ? null : upd;
 }
 
-module.exports = { BILLING_EXTENSIONS, toCall, logLine, callStats, followUpUpdate, getToken, fetchCallLog, importCalls };
+module.exports = { BILLING_EXTENSIONS, toCall, logLine, callStats, followUpUpdate, getToken, fetchCallLog, importCalls, rematchCalls };

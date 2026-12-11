@@ -246,6 +246,7 @@ function pairWorld(over = {}) {
     paymentPromises: { pp1: { clientId: "dup", status: "open" } },
     terminations: {},
     tasks: { t1: { kind: "dq_phone", itemId: "dup", itemKey: "dq_phone:dup" } },
+    ringcentralCalls: { call1: { clientIds: ["dup"] }, call2: { clientIds: ["dup", "keep"] }, call3: { clientIds: ["other"] } },
     mycaseLinkIssues: { unlinked_keep: { type: "unlinked" } },
   });
 }
@@ -266,7 +267,7 @@ test("combineDuplicateRecord: dry run reports the plan and writes nothing", asyn
   assert.deepEqual(r.ledgerRepointed, { payments: 1, paymentAllocations: 0 });
   assert.deepEqual(r.keepTypedLedgerDeleted, { payments: 1, paymentAllocations: 1 });
   assert.equal(r.notesMoved, 1);
-  assert.deepEqual(r.relatedRepointed, { paymentPromises: 1, terminations: 0, tasks: 1 });
+  assert.deepEqual(r.relatedRepointed, { paymentPromises: 1, terminations: 0, ringcentralCalls: 2, tasks: 1 });
 });
 
 test("combineDuplicateRecord: keeps the hand record and moves the MyCase side onto it", async () => {
@@ -321,6 +322,10 @@ test("combineDuplicateRecord: keeps the hand record and moves the MyCase side on
   assert.equal(data.mycaseLinkIssues.unlinked_keep, undefined);
   // Related docs.
   assert.equal(data.paymentPromises.pp1.clientId, "keep");
+  // Calls move to the kept record (no double entry), others untouched.
+  assert.deepEqual(data.ringcentralCalls.call1.clientIds, ["keep"]);
+  assert.deepEqual(data.ringcentralCalls.call2.clientIds, ["keep"]);
+  assert.deepEqual(data.ringcentralCalls.call3.clientIds, ["other"]);
   assert.equal(data.tasks.t1.itemId, "keep");
   assert.equal(data.tasks.t1.itemKey, "dq_phone:keep");
   // Re-running is refused (the kept record is linked now).

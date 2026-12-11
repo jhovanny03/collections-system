@@ -174,3 +174,43 @@ test("importCalls writes the client log line before the call doc, and repairs a 
   assert.ok(ok.calls.has("77"));
   assert.ok(ok.events.indexOf("update clients/c1") < ok.events.indexOf("set call 77"));
 });
+
+test("rematchCalls: a past call nobody matched counts once the number is a client's; a call on a combined duplicate moves to the kept record", async () => {
+  const { rematchCalls } = require("./ringcentral");
+  const docs = {
+    "clients/c1": { communicationLogs: [] }, "clients/keep": { communicationLogs: [] },
+    "clients/dup": { status: "closed", mergedInto: "keep" }, "clients/gone": { status: "closed" },
+  };
+  const calls = {
+    a: { id: "a", at: "2026-12-01T15:00:00.000Z", phone: "+15551234567", by: "Miguel Cañas", direction: "outbound", connected: true, durationSec: 120, result: "Call connected", clientIds: [] },
+    b: { id: "b", at: "2026-12-02T15:00:00.000Z", phone: "+15550000002", by: "David Cuellar", direction: "outbound", connected: true, durationSec: 90, result: "Call connected", clientIds: ["dup"] },
+    c: { id: "c", at: "2026-12-03T15:00:00.000Z", phone: "+15550000003", by: "David Cuellar", direction: "outbound", connected: true, durationSec: 90, result: "Call connected", clientIds: ["gone"] },
+    d: { id: "d", at: "2026-12-04T15:00:00.000Z", phone: "+15559999999", by: "David Cuellar", direction: "outbound", connected: false, durationSec: 0, result: "No Answer", clientIds: [] },
+    old: { id: "old", at: "2026-01-01T15:00:00.000Z", phone: "+15551234567", by: "Miguel Cañas", direction: "outbound", connected: true, durationSec: 120, result: "Call connected", clientIds: [] },
+  };
+  const db = {
+    doc: (p) => ({
+      get: async () => ({ data: () => docs[p] }),
+      update: async (v) => { const cur = docs[p]; for (const [k, val] of Object.entries(v)) cur[k] = val.__union ? [...(cur[k] || []), val.__union] : val; },
+    }),
+    collection: () => ({
+      where: (f, op, v) => ({ get: async () => ({ docs: Object.values(calls).filter((c) => c.at >= v).map((c) => ({ data: () => c })) }) }),
+      doc: (id) => ({ set: async (v) => Object.assign(calls[id], v) }),
+    }),
+  };
+  const byPhone = new Map([["+15551234567", ["c1"]], ["+15550000002", ["keep"]]]);
+  const touched = new Set();
+  const n = await rematchCalls(db, { byPhone, now: new Date("2026-12-11T18:00:00Z"), FieldValue: admin.firestore.FieldValue, touched });
+  assert.equal(n, 2);
+  assert.deepEqual(calls.a.clientIds, ["c1"]);
+  assert.deepEqual(calls.b.clientIds, ["keep"]);
+  assert.deepEqual(calls.c.clientIds, ["gone"]); // closed but not combined: left alone
+  assert.deepEqual(calls.d.clientIds, []); // still nobody's number
+  assert.deepEqual(calls.old.clientIds, []); // older than the window
+  assert.equal(docs["clients/c1"].communicationLogs.length, 1);
+  assert.equal(docs["clients/c1"].communicationLogs[0].callId, "a");
+  assert.equal(docs["clients/keep"].communicationLogs.length, 1);
+  assert.deepEqual([...touched].sort(), ["c1", "keep"]);
+  // Second run: nothing left to change.
+  assert.equal(await rematchCalls(db, { byPhone, now: new Date("2026-12-11T19:00:00Z"), FieldValue: admin.firestore.FieldValue, touched: new Set() }), 0);
+});
