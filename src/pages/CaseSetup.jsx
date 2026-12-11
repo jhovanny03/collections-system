@@ -561,7 +561,9 @@ export default function CaseSetup() {
     const inGroup = tab !== "setup" || group === "all" || showRemoved ? cases : cases.filter((c) => caseGroup(c) === group);
     if (!s) return inGroup;
     return inGroup.filter((c) =>
-      [c.name, c.caseNumber, c.practiceArea, ...(c.clientNames || [])].some((v) => String(v || "").toLowerCase().includes(s)));
+      // clientNames joined too: an assigned task's "Open" link searches for all of a case's
+      // client names together ("Name One, Name Two").
+      [c.name, c.caseNumber, c.practiceArea, ...(c.clientNames || []), (c.clientNames || []).join(", ")].some((v) => String(v || "").toLowerCase().includes(s)));
   }, [cases, search, tab, group, showRemoved]);
   // Cases assigned to someone else leave the list (they are in the assignment queue above it).
   const filtered = useMemo(() => (showRemoved ? matched : matched.filter((c) => assign.keep(tab, c.id))), [matched, assign, tab, showRemoved]);

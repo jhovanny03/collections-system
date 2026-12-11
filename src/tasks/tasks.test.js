@@ -52,6 +52,10 @@ describe("links and items", () => {
     expect(dqItem("dq_ended", { id: "c1", name: "Cy", caseType: "U visa" }).subtitle).toBe("U visa");
     expect(reviewItem({ id: "r2", amount: -500 }).subtitle).toBe("−$500.00");
     expect(itemKey("setup", "55")).toBe("setup:55");
+    // Two clients, no case number: the link searches one name (the list matches each name).
+    const two = caseItem("setup", { id: 56, name: "A (11-26) SOLORZANO", clientNames: ["Carlos Solorzano", "Loyda Calderon"] });
+    expect(two.title).toBe("Carlos Solorzano, Loyda Calderon");
+    expect(two.link).toBe("/case-setup?tab=setup&q=Carlos%20Solorzano&item=56");
   });
 });
 

@@ -109,7 +109,7 @@ export function splitEvenly(items, people, load = {}) {
 export function caseItem(tab, c) {
   const kind = tab;
   const title = (c.clientNames || []).join(", ") || c.name || `Case ${c.id}`;
-  return { kind, itemId: String(c.id), title, subtitle: [c.name !== title ? c.name : "", c.caseNumber ? `#${c.caseNumber}` : ""].filter(Boolean).join(" · "), link: linkFor(kind, c.id, c.caseNumber || title) };
+  return { kind, itemId: String(c.id), title, subtitle: [c.name !== title ? c.name : "", c.caseNumber ? `#${c.caseNumber}` : ""].filter(Boolean).join(" · "), link: linkFor(kind, c.id, c.caseNumber || (c.clientNames || [])[0] || title) };
 }
 export function certItem(c) {
   const name = `${c.firstName || ""} ${c.lastName || ""}`.trim() || "(no name)";
