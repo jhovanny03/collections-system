@@ -1,8 +1,10 @@
 // src/ClientDashboard/InvoicesCard.jsx
 // Client page, Plan & invoices tab: the case's MyCase invoices, how billing tagged each one,
 // and what has been paid on it. Totals are set in MyCase (and tags on Case Setup).
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Chip, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
+import { doc, getDoc } from "firebase/firestore";
+import db from "../firebase";
 import { sortedPlans } from "../billing/plans";
 import { Section } from "../ui/kit";
 
@@ -14,6 +16,19 @@ export default function InvoicesCard({ client }) {
   const services = client.invoiceServices || {};
   const plans = sortedPlans(client);
   const ids = [...new Set([...Object.keys(roles), ...plans.map((p) => String(p.invoiceId))])];
+  // Each invoice's own total from MyCase (the mirror). The client's initialPaymentAmount is
+  // the main case's initial payment only: an extra service's initial invoice (removal
+  // defense...) has its own amount.
+  const idsKey = ids.join(",");
+  const [totals, setTotals] = useState({});
+  useEffect(() => {
+    let live = true;
+    const list = idsKey ? idsKey.split(",") : [];
+    Promise.all(list.map((id) => getDoc(doc(db, "mycaseInvoices", id)).then((d) => [id, d.exists() ? d.data() : null]).catch(() => [id, null])))
+      .then((pairs) => { if (live) setTotals(Object.fromEntries(pairs)); });
+    return () => { live = false; };
+  }, [idsKey]);
+  const initialIds = ids.filter((id) => roles[id] === "initial" || roles[id] === "full");
   if (!ids.length) {
     return (
       <Section title="Invoices">
@@ -32,7 +47,14 @@ export default function InvoicesCard({ client }) {
           {ids.map((id) => {
             const plan = plans.find((p) => String(p.invoiceId) === id);
             const [label, color] = ROLE[roles[id] || (plan ? "installment" : "other")] || [roles[id], "default"];
-            const amount = plan ? plan.total : roles[id] === "initial" || roles[id] === "full" ? client.initialPaymentAmount : null;
+            const inv = totals[id];
+            const amount = plan
+              ? plan.total
+              : inv && inv.total != null
+                ? Number(inv.total)
+                // Not loaded (or not in the mirror): the client's initial amount fits only when
+                // this is its one initial invoice.
+                : (roles[id] === "initial" || roles[id] === "full") && initialIds.length === 1 ? client.initialPaymentAmount : null;
             return (
               <TableRow key={id} hover>
                 <TableCell sx={{ fontWeight: 700 }}>{plan?.invoiceNumber || id}</TableCell>
