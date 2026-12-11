@@ -9,6 +9,7 @@
 import { installmentPayments, planLedger } from "./ledger";
 import { planViews } from "./plans";
 import { parseDate } from "../utils/dates";
+import { arrangementOf } from "./arrangement";
 
 export const STANDARD_MONTHLY = 500;
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -42,6 +43,7 @@ export function expectedAmount(c, ym) {
 export function steadyPayment(c, asOf = new Date()) {
   if (!c || String(c.status || "active").toLowerCase() === "closed") return null;
   if (c.dataQuality && c.dataQuality.monthly) return null; // billing already decided
+  if (arrangementOf(c)) return null; // pay when able / pro bono: no monthly amount to confirm
   const views = planViews(c);
   if (views.length !== 1) return null;
   const cur = ymOf(asOf);
@@ -121,7 +123,8 @@ export function servicesMissingPlan(c) {
  */
 export function mycaseMismatch(c, row, caseDoc) {
   if (!c || !row || !caseDoc || caseDoc.openBalance == null) return null;
-  const ours = Math.round((Number(row.balance || 0) + Number(row.initialOwed || 0)) * 100) / 100;
+  // Pro bono: the amount written off here is usually still open in MyCase, so it counts.
+  const ours = Math.round((Number(row.balance || 0) + Number(row.initialOwed || 0) + Number(row.writtenOff || 0)) * 100) / 100;
   const mycase = Math.round(Number(caseDoc.openBalance || 0) * 100) / 100;
   const diff = Math.round((mycase - ours) * 100) / 100;
   if (Math.abs(diff) <= 1) return null;

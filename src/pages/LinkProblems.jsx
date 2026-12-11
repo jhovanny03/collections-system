@@ -6,8 +6,11 @@
 //     whether they are the same before linking.
 //   - Two records on one case: usually a duplicate; both records are shown side by side
 //     against the case, and billing keeps one for MyCase.
+//   - A suggested case that already has a record the sync created from MyCase (the hand
+//     record's link was the contact page, so the sync did not see it): admins combine the
+//     two, keeping the hand record (functions/duplicates.js combineDuplicateRecord).
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Box, Button, Card, Chip, CircularProgress, Link, MenuItem, Stack, TablePagination, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Card, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Link, MenuItem, Stack, TablePagination, TextField, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { collection, onSnapshot } from "firebase/firestore";
 import { getFunctions, httpsCallable } from "firebase/functions";
@@ -17,6 +20,7 @@ import { caseTypeFromMyCase } from "../billing/caseTypes";
 import { displayPhone } from "../billing/contact";
 import { AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
 import { linkIssueItem } from "../tasks/tasks";
+import { useAuth } from "../auth/useAuth";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
 const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
@@ -89,10 +93,16 @@ function Side({ title, color, rows }) {
 
 const FIELDS = [["name", "Name"], ["case", "Case"], ["type", "Case type"], ["start", "Started"], ["total", "Billed"], ["paid", "Paid"]];
 
-function UnlinkedCard({ u, busy, note, onLink, assign }) {
+export const COMBINE_TEXT = "Keeps this record (notes, promises, letters) and moves the MyCase case, invoices, plan and payments onto it. The record created from MyCase is closed.";
+
+function UnlinkedCard({ u, busy, note, onLink, onCombine, assign, admin = false }) {
   const theme = useTheme();
   const [pick, setPick] = useState(0);
+  const [confirm, setConfirm] = useState(false);
   const k = (u.candidates || [])[pick];
+  // The case already has a record (usually created from MyCase): linking would be refused.
+  const taken = !!(k && k.existingClientId);
+  const held = !!(k && !taken && k.heldForClientId === u.clientId);
   const cmp = k ? compare(u, k) : null;
   const levelColor = cmp ? { strong: theme.palette.success.main, possible: theme.palette.warning.main, weak: theme.palette.error.main }[cmp.level] : theme.palette.text.secondary;
   const recRows = [
@@ -172,8 +182,40 @@ function UnlinkedCard({ u, busy, note, onLink, assign }) {
           </TextField>
         )}
         <Button size="small" component={RouterLink} to={`/client/${u.clientId}`}>Open record</Button>
-        {k && <Button size="small" variant="contained" disabled={busy} onClick={() => onLink(u, k)}>Link these</Button>}
+        {k && !taken && <Button size="small" variant="contained" disabled={busy} onClick={() => onLink(u, k)}>Link these</Button>}
+        {taken && admin && <Button size="small" variant="contained" disabled={busy} onClick={() => setConfirm(true)}>Combine with the MyCase record</Button>}
       </Stack>
+      {(taken || held) && (
+        <Alert severity={taken ? "warning" : "info"} sx={{ borderRadius: 0 }}>
+          {taken ? (
+            <>
+              This case already has a Collections record:{" "}
+              <Link component={RouterLink} to={`/client/${k.existingClientId}`} fontWeight={800}>{k.existingClientName || "another record"}</Link>
+              {k.existingClientSource === "mycase" ? ", created from MyCase" : ""}. &quot;Link these&quot; would be refused (two records can&apos;t share a case).{" "}
+              {admin ? "If it is the same client, combine the two." : "If it is the same client, ask an admin to combine the two."}
+            </>
+          ) : (
+            "The MyCase sync did not create a record for this case because this record seems to be it. Link them here if it is the same client."
+          )}
+        </Alert>
+      )}
+      <Dialog open={confirm} onClose={() => setConfirm(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Combine {u.clientName} with the MyCase record?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ mb: 1.5 }}>{COMBINE_TEXT}</Typography>
+          {k && (
+            <Typography variant="body2" color="text.secondary">
+              MyCase case: <b>{k.name}</b>
+              <br />
+              Record created from MyCase: <b>{k.existingClientName}</b>
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirm(false)}>Cancel</Button>
+          <Button variant="contained" disabled={busy} onClick={() => { setConfirm(false); onCombine(u, k); }}>Combine</Button>
+        </DialogActions>
+      </Dialog>
     </Card>
   );
 }
@@ -227,6 +269,8 @@ function SharedCard({ s, busy, notes, onKeep, assign }) {
 }
 
 export default function LinkProblems({ search = "", assign = null, focus = "" }) {
+  const { canManageUsers } = useAuth();
+  const admin = !!(canManageUsers && canManageUsers());
   const [issues, setIssues] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState({});
@@ -294,9 +338,10 @@ export default function LinkProblems({ search = "", assign = null, focus = "" })
           allUnlinked.length ? <Alert severity="info">Everything here is assigned. {assign?.lead ? "See the assignment queue above." : "Teammates have these."}</Alert> : <Alert severity="success">Every open record is linked to a MyCase case.</Alert>
         ) : (
           unlinked.slice(page * perPage, page * perPage + perPage).map((u) => (
-            <UnlinkedCard key={u.id} u={u} assign={assign} busy={Object.keys(busy).some((k) => k.startsWith(u.id) && busy[k])}
+            <UnlinkedCard key={u.id} u={u} assign={assign} admin={admin} busy={Object.keys(busy).some((k) => k.startsWith(u.id) && busy[k])}
               note={Object.entries(notes).find(([k]) => k.startsWith(u.id))?.[1]}
-              onLink={(rec, k) => call(`${rec.id}_${k.caseId}`, "linkMyCaseClient", { clientId: rec.clientId, caseId: k.caseId }, "Linked. It moves to Existing clients to tag.")} />
+              onLink={(rec, k) => call(`${rec.id}_${k.caseId}`, "linkMyCaseClient", { clientId: rec.clientId, caseId: k.caseId }, "Linked. It moves to Existing clients to tag.")}
+              onCombine={(rec, k) => call(`${rec.id}_${k.caseId}`, "combineDuplicateRecord", { keepId: rec.clientId, dupId: k.existingClientId }, "Combined: linked to the case, the MyCase record is closed.")} />
           )).concat(unlinked.length > 25 ? [
             <Card key="pager">
               <TablePagination component="div" count={unlinked.length} page={Math.min(page, Math.max(0, Math.ceil(unlinked.length / perPage) - 1))}

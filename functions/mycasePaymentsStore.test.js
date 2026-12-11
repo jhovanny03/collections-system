@@ -102,3 +102,25 @@ test("refreshCases: batches never exceed 450 writes even at 3 writes per case", 
   assert.ok(batches.length > 1, "split across several batches: " + JSON.stringify(batches));
   assert.ok(batches.reduce((a, b) => a + b, 0) >= N); // at least the flags write per case
 });
+
+test("upsertMirror: an invoice deleted in MyCase leaves the mirror and is logged; live ones are upserted; batches stay under 500 writes", async () => {
+  const ops = []; const batches = [];
+  const db = {
+    collection: (col) => ({ doc: (id) => ({ col, id }) }),
+    batch: () => {
+      const b = { n: 0, set: (ref, v) => { b.n++; ops.push(["set", ref.col, ref.id, v]); }, delete: (ref) => { b.n++; ops.push(["delete", ref.col, ref.id]); }, commit: async () => { batches.push(b.n); } };
+      return b;
+    },
+  };
+  const store = createFirestoreStore(db);
+  const row = (id, deleted) => ({ id, case_id: "41833484", invoice_number: `N${id}`, status: "sent", total_amount: "3000", paid_amount: "0", deleted_at: deleted ? "2026-12-12T07:31:00.000Z" : null });
+  await store.upsertMirror("invoices", [row("1", false), row("2", true)]);
+  assert.deepEqual(ops.map((o) => o.slice(0, 3)), [["set", "mycaseInvoices", "1"], ["delete", "mycaseInvoices", "2"], ["set", "mycaseDeletedInvoices", "2"]]);
+  assert.equal(ops[2][3].deletedAt, "2026-12-12T07:31:00.000Z");
+  assert.equal(ops[2][3].caseId, "41833484");
+  // Worst case, every row deleted: two writes each, still under the 500-write limit per batch.
+  ops.length = 0; batches.length = 0;
+  await store.upsertMirror("invoices", Array.from({ length: 600 }, (_, i) => row(String(i), true)));
+  assert.ok(batches.every((n) => n <= 500), String(batches));
+  assert.equal(ops.length, 1200);
+});

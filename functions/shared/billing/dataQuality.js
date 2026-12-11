@@ -10,6 +10,7 @@
 var _ledger = require('./ledger');
 var _plans = require('./plans');
 var _dates = require('../utils/dates');
+var _arrangement = require('./arrangement');
 
  const STANDARD_MONTHLY = 500; exports.STANDARD_MONTHLY = STANDARD_MONTHLY;
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -43,6 +44,7 @@ const addMonths = (ym, n) => {
  function steadyPayment(c, asOf = new Date()) {
   if (!c || String(c.status || "active").toLowerCase() === "closed") return null;
   if (c.dataQuality && c.dataQuality.monthly) return null; // billing already decided
+  if (_arrangement.arrangementOf.call(void 0, c)) return null; // pay when able / pro bono: no monthly amount to confirm
   const views = _plans.planViews.call(void 0, c);
   if (views.length !== 1) return null;
   const cur = ymOf(asOf);
@@ -122,7 +124,8 @@ const addMonths = (ym, n) => {
  */
  function mycaseMismatch(c, row, caseDoc) {
   if (!c || !row || !caseDoc || caseDoc.openBalance == null) return null;
-  const ours = Math.round((Number(row.balance || 0) + Number(row.initialOwed || 0)) * 100) / 100;
+  // Pro bono: the amount written off here is usually still open in MyCase, so it counts.
+  const ours = Math.round((Number(row.balance || 0) + Number(row.initialOwed || 0) + Number(row.writtenOff || 0)) * 100) / 100;
   const mycase = Math.round(Number(caseDoc.openBalance || 0) * 100) / 100;
   const diff = Math.round((mycase - ours) * 100) / 100;
   if (Math.abs(diff) <= 1) return null;

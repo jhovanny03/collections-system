@@ -71,7 +71,8 @@ export function liveItems(stored, rows, byId, cohortId) {
     const id = s.clientId || s.id;
     if (listed.has(id)) continue;
     const r = rows.find((x) => x.id === id);
-    const gone = !r || r.status === "closed" || r.status === "paused";
+    // Pay when able / pro bono (r.arrangement): nothing is due any more, not "paid".
+    const gone = !r || r.status === "closed" || r.status === "paused" || !!r.arrangement;
 
     out.push({
       ...s,

@@ -18,6 +18,7 @@ import db from "../firebase";
 import { money, pct } from "../billing/portfolio";
 import { planLedger } from "../billing/ledger";
 import { planViews } from "../billing/plans";
+import { arrangementBalanceText } from "../ClientDashboard/ArrangementChip";
 import { withMyCasePayments } from "../billing/mycaseOverlay";
 import { ago, callLink, displayPhone } from "../billing/contact";
 import { parseDate } from "../utils/dates";
@@ -149,7 +150,8 @@ export default function ClientPanel({ row, status, editor, admin, onEdit, onDele
   const nowYm = ymOf(new Date());
   const pastThe15th = new Date().getDate() >= 15;
   const maxAmt = Math.max(1, ...(twelve?.months || []).map((m) => m.amount));
-  const planTotal = twelve ? twelve.paidTotal + twelve.balance : 0;
+  // Pro bono: what was written off is still part of the plan (not shown as paid).
+  const planTotal = twelve ? twelve.paidTotal + twelve.balance + (row.writtenOff || 0) : 0;
   const paidShare = planTotal > 0 ? twelve.paidTotal / planTotal : 0;
   const chosen = OUTCOMES.find((o) => o.key === outcome);
 
@@ -231,7 +233,7 @@ export default function ClientPanel({ row, status, editor, admin, onEdit, onDele
       {/* Money */}
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, borderBottom: 1, borderColor: "divider", "& > div + div": { borderLeft: { md: 1 }, borderColor: { md: "divider" } } }}>
         <Stat label="Owed now" value={money(row.amountDue)} sub={row.amountDue > 0 ? `${row.missedMonths} installment${row.missedMonths === 1 ? "" : "s"}${row.planEnded ? " · plan ended" : ""}` : "up to date"} color={row.amountDue > 0 ? "secondary.main" : "success.main"} />
-        <Stat label="Balance left" value={money(row.balance)} sub={planTotal > 0 ? `of ${money(planTotal)}` : "—"} />
+        <Stat label="Balance left" value={money(row.balance)} sub={row.arrangement ? arrangementBalanceText(row.arrangement, row.balance, row.writtenOff) : planTotal > 0 ? `of ${money(planTotal)}` : "—"} />
         <Stat label="Monthly" value={twelve && twelve.monthly > 0 ? money(twelve.monthly) : "—"} sub="due the 15th" />
         <Stat label="Last payment" value={row.lastPayment ? money(row.lastPayment.amount) : "—"} sub={row.lastPayment?.date || "never"} />
       </Box>

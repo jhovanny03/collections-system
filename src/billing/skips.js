@@ -12,6 +12,7 @@
 import { planLedger, clientPosition, planProjection } from "./ledger";
 import { planViews } from "./plans";
 import { parseDate, todayYMD } from "../utils/dates";
+import { arrangementOf, ARRANGEMENT_REASON } from "./arrangement";
 
 export const SKIP_REASONS = ["Hardship", "Attorney approved", "Billing error", "Case on hold", "Other"];
 /** Reason written on the months skipped when a paused client is resumed. */
@@ -149,4 +150,28 @@ export function resumeChange(client, now = new Date(), by, at = new Date().toISO
   }
   const months = candidates.filter((ym) => due.has(ym));
   return skipChange({ current, next: [...current, ...months], notes, reason: PAUSE_REASON, note: `Paused ${todayYMD(from)} to ${todayYMD(now)}`, by, at });
+}
+
+/**
+ * Going back to a normal plan from "pay when able" or "pro bono" (arrangement.js): like
+ * resuming a pause, the months whose 15th fell while on the arrangement (from
+ * arrangementSince to `now`) are skipped with reason "Pay when able" / "Pro bono" and move
+ * to the end of the plan, so going back adds no past-due months. Only months the plan(s) had
+ * an installment in, and not already skipped. Returns skipChange's result.
+ */
+export function arrangementEndChange(client, now = new Date(), by, at = new Date().toISOString()) {
+  const current = [...new Set((client.skipMonths || client.skippedMonths || []).map(String))].sort();
+  const notes = client.skipNotes || {};
+  const was = arrangementOf(client);
+  const from = parseDate(client.arrangementSince);
+  const candidates = was && from ? pausedMonths(from, now).filter((ym) => !current.includes(ym)) : [];
+  if (!candidates.length) return skipChange({ current, next: current, notes, by, at });
+  // Months with an installment had the client stayed on the normal plan.
+  const due = new Set();
+  for (const v of planViews(withSkips({ ...client, paymentArrangement: null }, current))) {
+    for (const m of planLedger(v, now, now).months) due.add(m.ym);
+  }
+  const months = candidates.filter((ym) => due.has(ym));
+  const reason = ARRANGEMENT_REASON[was];
+  return skipChange({ current, next: [...current, ...months], notes, reason, note: `${reason} ${todayYMD(from)} to ${todayYMD(now)}`, by, at });
 }

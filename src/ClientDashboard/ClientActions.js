@@ -1,4 +1,5 @@
-// src/ClientDashboard/ClientActions.js: Pause / Skip months / Close (skips: SkipMonthsDialog.jsx)
+// src/ClientDashboard/ClientActions.js: Pause / Skip months / Payment arrangement / Close
+// (skips: SkipMonthsDialog.jsx; pay when able / pro bono: ArrangementDialog.jsx)
 import React, { useState } from "react";
 import { doc, updateDoc, arrayUnion, serverTimestamp } from "firebase/firestore";
 import db from "../firebase";
@@ -14,7 +15,9 @@ import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import CloseIcon from "@mui/icons-material/HighlightOff";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import ArrangementIcon from "@mui/icons-material/VolunteerActivism";
 import SkipMonthsDialog from "./SkipMonthsDialog";
+import ArrangementDialog from "./ArrangementDialog";
 import { resumeChange } from "../billing/skips";
 
 // ---------- Main Actions ----------
@@ -25,6 +28,7 @@ import { resumeChange } from "../billing/skips";
  */
 export default function ClientActions({ client, billing, setClient, compact = false }) {
   const [skipOpen, setSkipOpen] = useState(false);
+  const [arrangementOpen, setArrangementOpen] = useState(false);
 
   // Pause: freeze projection, don’t modify history. Always records when the pause started
   // (the ledger stops adding months from then; resume skips the months in between).
@@ -116,6 +120,11 @@ export default function ClientActions({ client, billing, setClient, compact = fa
       onSaved={(saved) => setClient((c) => ({ ...c, ...saved }))}
     />
   );
+  // Writes are computed from the raw client doc, like resume.
+  const arrangementDialog = (
+    <ArrangementDialog open={arrangementOpen} onClose={() => setArrangementOpen(false)} client={client} setClient={setClient} />
+  );
+  const arrangementTip = "Pay when able / Pro bono: for clients who cannot be on a payment plan (no installments fall due)";
 
   if (compact) {
     return (
@@ -137,6 +146,11 @@ export default function ClientActions({ client, billing, setClient, compact = fa
               <Button size="small" variant="outlined" startIcon={<CalendarMonthIcon />} onClick={() => setSkipOpen(true)} disabled={isClosed}>Skip months</Button>
             </span>
           </Tooltip>
+          <Tooltip title={arrangementTip}>
+            <span>
+              <Button size="small" variant="outlined" color={client.paymentArrangement ? "secondary" : "primary"} startIcon={<ArrangementIcon />} onClick={() => setArrangementOpen(true)} disabled={isClosed}>Payment arrangement</Button>
+            </span>
+          </Tooltip>
           {!isClosed && (
             <Tooltip title="Close this client (no more payments required)">
               <Button size="small" variant="outlined" color="error" startIcon={<CloseIcon />} onClick={closeCase}>Close</Button>
@@ -144,6 +158,7 @@ export default function ClientActions({ client, billing, setClient, compact = fa
           )}
         </Stack>
         {skipDialog}
+        {arrangementDialog}
       </>
     );
   }
@@ -214,6 +229,14 @@ export default function ClientActions({ client, billing, setClient, compact = fa
           </span>
         </Tooltip>
 
+        <Tooltip title={arrangementTip}>
+          <span>
+            <Button variant="outlined" startIcon={<ArrangementIcon />} onClick={() => setArrangementOpen(true)} size="large" disabled={isClosed}>
+              Payment arrangement
+            </Button>
+          </span>
+        </Tooltip>
+
         <Tooltip title="Permanently close this case (no more payments required)">
           <Button
             variant="outlined"
@@ -229,6 +252,7 @@ export default function ClientActions({ client, billing, setClient, compact = fa
       </Paper>
 
       {skipDialog}
+      {arrangementDialog}
     </>
   );
 }

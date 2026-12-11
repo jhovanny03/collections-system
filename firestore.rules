@@ -194,7 +194,8 @@ service cloud.firestore {
         'mycasePaymentReview', 'mycaseHandled', 'mycaseLinkIssues',
         'payments', 'paymentAllocations',
         'portfolio', 'portfolioRows', 'portfolioHealth',
-        'integrations', 'ringcentralCalls', 'agingSnapshots', 'briefingNotes', 'closeChecks'
+        'integrations', 'ringcentralCalls', 'agingSnapshots', 'briefingNotes', 'closeChecks',
+        'mycaseDeletedInvoices'
       ]);
     }
   }

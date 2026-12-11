@@ -198,7 +198,8 @@ function behindClientRate(clients, k, asOf) {
   for (const c of clients) {
     if (statusOf(c) !== "active") continue;
     const row = rowsById.get(c.id);
-    if (!row || !row.inPlan || (row.balance <= 0.005 && row.amountDue <= 0.005)) continue;
+    // Pay when able / pro bono: no plan running, so no plan health (never "Plan ended, still owes").
+    if (!row || !row.inPlan || row.arrangement || (row.balance <= 0.005 && row.amountDue <= 0.005)) continue;
     let proj;
     let pos;
     try {

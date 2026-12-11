@@ -14,8 +14,12 @@
 //    has paid all but less than $1 of the plan is paid in full (3 × $333.33 of $1,000).
 //  - Payments made after the initial payment (or, with no initial date, every payment
 //    not marked initial) pay the oldest unpaid installment first, cents included.
+//  - A client on a payment arrangement (src/billing/arrangement.js) has no installment due
+//    at all: "pay when able" still owes the balance; "pro bono" owes nothing (the rest is
+//    writtenOff). So they are never behind, never in aging, owed, past due or expected.
 import { planViews } from "./plans";
 import { parseDate } from "../utils/dates";
+import { arrangementOf, PRO_BONO } from "./arrangement";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const ymOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
@@ -100,6 +104,12 @@ export function planLedger(c, asOf = new Date(), cutoff = asOf) {
   // A U visa client waiting for the certification (waitingCertification) has paid the
   // initial payment; the monthly plan only starts once billing records the certification.
   if (status === "closed" || !start || cap <= 0 || isWaitingCertification(c)) return { months: [], balance: status === "closed" ? 0 : Math.max(0, cap - paidTotal), paidTotal, prepaid: 0 };
+  // Pay when able / pro bono: no installment ever falls due (see arrangement.js).
+  const arrangement = status === "closed" ? null : arrangementOf(c);
+  if (arrangement) {
+    const left = Math.max(0, cap - paidTotal);
+    return { months: [], balance: arrangement === PRO_BONO ? 0 : left, paidTotal, prepaid: 0, arrangement, writtenOff: arrangement === PRO_BONO ? left : 0 };
+  }
 
   const schedule = (c.installmentSchedule || []).slice().sort((a, b) => (parseDate(a.start) || 0) - (parseDate(b.start) || 0));
   const skip = new Set((c.skipMonths || c.skippedMonths || []).map(String));
@@ -147,13 +157,20 @@ export function planLedger(c, asOf = new Date(), cutoff = asOf) {
  *   thisMonth    unpaid part of the current month's installment (once the 15th has passed)
  *   owedNow      pastDue + thisMonth (everything due by today and not paid)
  *   monthsBehind installments not fully paid (due by today)
- *   balance      left to collect on the plan(s)
+ *   balance      left to collect on the plan(s) (pro bono: 0)
+ *   arrangement  "pay_when_able" | "pro_bono" | null (arrangement.js); writtenOff: pro bono's rest
  */
 /**
  * Initial payment not (or no longer) paid. Only knowable for clients rebuilt from MyCase,
  * whose payments are tagged by invoice: e.g. MyCase refunded the initial payment.
  */
 export function unpaidInitial(c, asOf = new Date()) {
+  // Pay when able / pro bono: nothing falls due (clientPosition adds it to their balance or writtenOff).
+  if (arrangementOf(c)) return 0;
+  return initialShort(c, asOf);
+}
+
+function initialShort(c, asOf) {
   const roles = c.invoiceRoles || {};
   // Pay in full with time to pay (payInFullDue): the unpaid part is not owed before that day.
   const due = c.payInFull && c.payInFullDue ? parseDate(c.payInFullDue) : null;
@@ -174,10 +191,18 @@ export function clientPosition(client, asOf = new Date()) {
   let planEnded = false;
   // An initial payment never paid (or refunded) is the intake team's (Initial payments
   // page): reported as initialOwed, not counted in what the plans say is owed.
-  const initialOwed = String(client.status || "").toLowerCase() === "closed" ? 0 : unpaidInitial(client, asOf);
+  const closed = String(client.status || "").toLowerCase() === "closed";
+  const initialOwed = closed ? 0 : unpaidInitial(client, asOf);
+  // Pay when able / pro bono: an unpaid initial payment is part of what they still owe
+  // (pay when able) or of what is written off (pro bono), never "owed now".
+  const arrangement = closed ? null : arrangementOf(client);
+  const initialLeft = arrangement ? initialShort(client, asOf) : 0;
+  let writtenOff = arrangement === PRO_BONO ? initialLeft : 0;
+  if (arrangement && arrangement !== PRO_BONO) balance += initialLeft;
   for (const v of planViews(client)) {
-    const { months, balance: b } = planLedger(v, asOf);
+    const { months, balance: b, writtenOff: w } = planLedger(v, asOf);
     balance += b;
+    writtenOff += w || 0;
     for (const m of months) {
       const unpaid = Math.max(0, m.amount - m.paid);
       if (unpaid <= 0.005) continue;
@@ -188,7 +213,7 @@ export function clientPosition(client, asOf = new Date()) {
     const owed = months.reduce((s, m) => s + Math.max(0, m.amount - m.paid), 0);
     if (owed > 0.005 && owed >= b - 0.5) planEnded = true;
   }
-  return { pastDue, thisMonth, owedNow: pastDue + thisMonth, monthsBehind, balance, planEnded, initialOwed };
+  return { pastDue, thisMonth, owedNow: pastDue + thisMonth, monthsBehind, balance, planEnded, initialOwed, arrangement, writtenOff };
 }
 
 /**

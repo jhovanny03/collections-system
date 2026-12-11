@@ -119,7 +119,8 @@ export function closeCheck(client, { caseDoc = null, money = null, ai = null, ro
   const owes = Number(row.amountDue || 0) > 0.005;
   const left = Number(row.balance || 0);
   const approved = String(client.caseStatus || "").toUpperCase() === "APPROVED" || /^approved$/i.test(stage.trim());
-  if (approved && left <= 0.005 && !owes) signals.push({ key: "paidApproved", kind: "close", strength: 2, label: "Paid in full and the case is approved" });
+  const proBono = client.paymentArrangement === "pro_bono";
+  if (approved && left <= 0.005 && !owes) signals.push({ key: "paidApproved", kind: "close", strength: 2, label: proBono ? "Pro bono (nothing owed) and the case is approved" : "Paid in full and the case is approved" });
 
   // A returned payment alone is not enough; an unclear title still shows, to be read.
   const hasMain = signals.some((s) => s.strength >= 2);

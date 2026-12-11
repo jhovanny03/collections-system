@@ -39,7 +39,8 @@ export default function ReportsOverview() {
   const months = byMonth;
   const rate = useMemo(() => rateAll.slice(-rateMonths), [rateAll, rateMonths]);
 
-  const plan = useMemo(() => rows.filter((r) => r.status !== "closed" && r.inPlan && r.status !== "paused" && (r.balance > 0 || r.amountDue > 0)), [rows]);
+  // Same clients as summarize's "still paying" (book.js): pay when able / pro bono left out.
+  const plan = useMemo(() => rows.filter((r) => r.status !== "closed" && r.inPlan && !r.arrangement && r.status !== "paused" && (r.balance > 0 || r.amountDue > 0)), [rows]);
   const pastDue = useMemo(() => plan.filter((r) => r.amountDue > 0), [plan]);
   // Every month of the plan has passed and they still owe.
   const planEnded = useMemo(() => pastDue.filter((r) => r.planEnded), [pastDue]);
@@ -92,7 +93,7 @@ export default function ReportsOverview() {
         <StatCard label="Plan ended, still owes" value={money(planEnded.reduce((t, r) => t + r.amountDue, 0))} sub={`${planEnded.length} clients · included in Outstanding`} tone="danger" help="Every month of their plan has passed and they still owe. These need a special call." />
         <StatCard label="Collection rate this month" value={pct(s.month.collectionRate)} sub={`${money(s.month.collectedOnPlan)} of ${money(s.month.expected)}`} tone={s.month.collectionRate >= 0.8 ? "good" : "warn"} />
         <StatCard label="Collected this year" value={money(s.collected.ytd)} sub={`${money(avg6)} a month (last 6 full months)`} tone="good" />
-        <StatCard label="Clients" value={s.clients.open.toLocaleString()} sub={`${s.clients.paused} paused · ${s.clients.paidInFull} paid in full · ${s.clients.closed} closed`} />
+        <StatCard label="Clients" value={s.clients.open.toLocaleString()} sub={`${s.clients.paused} paused · ${s.clients.paidInFull} paid in full · ${s.clients.closed} closed${s.payWhenAble?.clients ? ` · ${s.payWhenAble.clients} pay when able (${money(s.payWhenAble.balance)} left)` : ""}${s.proBono?.clients ? ` · ${s.proBono.clients} pro bono` : ""}`} />
       </Tiles>
 
       <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, mb: 3 }}>

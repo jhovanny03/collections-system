@@ -25,11 +25,47 @@ function linkHint(link) {
   return {};
 }
 
+/**
+ * A case title reduced to what the app and MyCase share. The team's title and the MyCase
+ * case name differ in the leading status letter ("A (02-25) ..." vs "F (02-25) ...", also
+ * "A(11-26)") and a trailing hold note ("... Queens - (HOLD - Outstanding payments)").
+ */
+function normTitle(s) {
+  return String(s || "").toUpperCase().trim()
+    .replace(/^[A-Z]\s*\(/, "(")
+    .replace(/\s*-\s*\(HOLD[^)]*\)\s*$/, "")
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+}
+
+/** The case title a record carries: its caseTitle, else a link field holding only the title. */
+function recordTitle(client) {
+  const hint = linkHint(client.myCaseLink);
+  return String(client.caseTitle || (hint.contactId || hint.invoiceId || hint.caseId ? "" : client.myCaseLink) || "").trim();
+}
+
+/** Map normTitle(case name) -> [case] over the whole mirror, for candidatesFor. Read once per run. */
+async function casesByNormTitle(db) {
+  const col = db.collection("mycaseCases");
+  const q = typeof col.select === "function" ? col.select("name", "status", "caseStage", "practiceArea", "openedDate", "clientNames", "clientIds", "heldForClientId") : col;
+  const map = new Map();
+  (await q.get()).docs.forEach((d) => {
+    const k = { ...d.data(), id: d.id };
+    const t = normTitle(k.name);
+    if (!t) return;
+    if (!map.has(t)) map.set(t, []);
+    map.get(t).push(k);
+  });
+  return map;
+}
+
 const clientName = (c) => `${c.firstName || ""} ${c.lastName || ""}`.trim() || "(no name)";
 const isClosed = (c) => String(c.status || "").toLowerCase() === "closed";
 const caseSummary = (k, reason) => ({
   caseId: String(k.id), name: k.name || "", status: k.status || "", caseStage: k.caseStage || "",
   practiceArea: k.practiceArea || "", openedDate: k.openedDate || null, clientNames: k.clientNames || [], reason,
+  // The hourly sync did not create a record for this case because this one seems to be it.
+  heldForClientId: k.heldForClientId || null,
 });
 
 /**
@@ -73,12 +109,19 @@ function recordFacts(c) {
   };
 }
 
-/** Candidate cases for one unlinked client, best first. */
-async function candidatesFor(db, client) {
+/**
+ * Candidate cases for one unlinked client, best first.
+ *   opts.byNormTitle: casesByNormTitle(db), to also match titles that differ only in the
+ *     A/F letter and the hold note (Firestore can't query a normalized name);
+ *   opts.clientsByCaseId: store.loadClientsByCaseId(), to say which candidate already has
+ *     a Collections record (existingClientId / existingClientName).
+ * Both are optional.
+ */
+async function candidatesFor(db, client, { byNormTitle = null, clientsByCaseId = null } = {}) {
   const hint = linkHint(client.myCaseLink);
   const out = new Map();
   const add = (k, reason) => { if (k && !out.has(String(k.id))) out.set(String(k.id), caseSummary(k, reason)); };
-  const getCase = async (id) => { const s = await db.collection("mycaseCases").doc(String(id)).get(); return s.exists ? s.data() : null; };
+  const getCase = async (id) => { const s = await db.collection("mycaseCases").doc(String(id)).get(); return s.exists ? { ...s.data(), id: s.data().id || s.id } : null; };
 
   if (hint.caseId) add(await getCase(hint.caseId), "The link is a payment-plan page for this case.");
   if (hint.invoiceId) {
@@ -87,18 +130,28 @@ async function candidatesFor(db, client) {
   }
   if (hint.contactId) {
     const snap = await db.collection("mycaseCases").where("clientIds", "array-contains", hint.contactId).get();
-    const list = snap.docs.map((d) => d.data())
+    const list = snap.docs.map((d) => ({ ...d.data(), id: d.data().id || d.id }))
       // Open cases first, then the most recently opened.
       .sort((a, b) => (a.status === "closed") - (b.status === "closed") || String(b.openedDate || "").localeCompare(String(a.openedDate || "")));
     for (const k of list) add(k, `The link is this client's MyCase contact page; ${list.length === 1 ? "it is their only case" : `one of their ${list.length} cases`}.`);
   }
   // The case title the team typed is usually the MyCase case name, word for word.
-  const title = String(client.caseTitle || (hint.contactId || hint.invoiceId || hint.caseId ? "" : client.myCaseLink) || "").trim();
+  const title = recordTitle(client);
   if (title) {
     const snap = await db.collection("mycaseCases").where("name", "==", title).get();
-    snap.docs.forEach((d) => add(d.data(), "The case title matches this MyCase case name exactly."));
+    snap.docs.forEach((d) => add({ ...d.data(), id: d.data().id || d.id }, "The case title matches this MyCase case name exactly."));
+    // ...or differs only in the status letter and the hold note.
+    const t = normTitle(title);
+    if (t && byNormTitle) {
+      for (const k of byNormTitle.get(t) || []) add(k, "The case title matches this MyCase case name (ignoring the A/F letter and the hold note).");
+    }
   }
-  return Promise.all([...out.values()].slice(0, 5).map((k) => withCaseFacts(db, k)));
+  const list = [...out.values()].slice(0, 5).map((k) => {
+    // Another record already on the case: linking would fail; billing combines the two instead.
+    const other = clientsByCaseId ? (clientsByCaseId.get(String(k.caseId)) || []).find((c) => c.id !== client.id) : null;
+    return other ? { ...k, existingClientId: other.id, existingClientName: clientName(other), existingClientSource: other.source || "" } : k;
+  });
+  return Promise.all(list.map((k) => withCaseFacts(db, k)));
 }
 
 /**
@@ -107,6 +160,8 @@ async function candidatesFor(db, client) {
  */
 async function refreshLinkIssues(db, clientsByCaseId) {
   const all = (await db.collection("clients").get()).docs.map((d) => ({ id: d.id, ...d.data() }));
+  const released = await releaseStaleHolds(db, all, clientsByCaseId);
+  const byNormTitle = await casesByNormTitle(db);
   const issues = [];
   for (const c of all) {
     if (isClosed(c) || c.mycaseExcluded) continue;
@@ -114,7 +169,7 @@ async function refreshLinkIssues(db, clientsByCaseId) {
     issues.push({
       id: `unlinked_${c.id}`, type: "unlinked", clientId: c.id, clientName: clientName(c),
       status: c.status || "active", caseStatus: c.caseStatus || "", caseTitle: c.caseTitle || "", caseType: c.caseType || "",
-      link: c.myCaseLink || "", candidates: await candidatesFor(db, c), ...recordFacts(c),
+      link: c.myCaseLink || "", candidates: await candidatesFor(db, c, { byNormTitle, clientsByCaseId }), ...recordFacts(c),
     });
   }
   for (const [caseId, list] of clientsByCaseId) {
@@ -145,7 +200,33 @@ async function refreshLinkIssues(db, clientsByCaseId) {
     unlinked: issues.filter((i) => i.type === "unlinked").length,
     withSuggestion: issues.filter((i) => i.type === "unlinked" && i.candidates.length).length,
     shared: issues.filter((i) => i.type === "shared").length,
+    holdsReleased: released,
   };
+}
+
+const HOLD_CLEAR = { autoCreateHeld: false, heldForClientId: null, heldReason: null, heldAt: null, heldCandidates: null };
+
+/**
+ * A case the sync did not auto-create because an unlinked record seemed to be it
+ * (functions/duplicates.js) waits for billing. Once the case has a record, the hold is just
+ * cleared; if the record it waited for is gone (closed, merged, set aside, or linked to
+ * another case), the case is auto-created again on the next run. Returns how many changed.
+ */
+async function releaseStaleHolds(db, all, clientsByCaseId) {
+  const { isUnlinkedHandRecord } = require("./duplicates");
+  const snap = await db.collection("mycaseCases").where("autoCreateHeld", "==", true).get();
+  const byId = new Map(all.map((c) => [c.id, c]));
+  let n = 0;
+  for (const d of snap.docs) {
+    const tracked = clientsByCaseId && (clientsByCaseId.get(d.id) || []).length;
+    const waitedFor = byId.get(String(d.data().heldForClientId || ""));
+    if (tracked) {
+      await d.ref.set(HOLD_CLEAR, { merge: true }); n++;
+    } else if (!isUnlinkedHandRecord(waitedFor)) {
+      await d.ref.set({ ...HOLD_CLEAR, autoCreate: true, heldReleasedAt: new Date().toISOString() }, { merge: true }); n++;
+    }
+  }
+  return n;
 }
 
 /**
@@ -164,7 +245,7 @@ async function linkClientToCase(db, { clientId, caseId, by }) {
     myCaseLink: MYCASE_CASE_URL + caseId, mycaseCaseId: String(caseId),
     previousMyCaseLink: clientSnap.data().myCaseLink || "", linkedBy: by || null, linkedAt: at,
   });
-  await caseRef.set({ trackedClientId: clientId, needsSetup: false, needsTagging: db.databaseId === "mycase-rebuild" }, { merge: true });
+  await caseRef.set({ trackedClientId: clientId, needsSetup: false, needsTagging: db.databaseId === "mycase-rebuild", ...HOLD_CLEAR }, { merge: true });
   await db.collection(ISSUES).doc(`unlinked_${clientId}`).delete();
   return { clientId, caseId: String(caseId) };
 }
@@ -192,4 +273,4 @@ async function keepRecordForCase(db, { caseId, clientId, by }) {
   return { kept: clientId, excluded: onCase.length - 1 };
 }
 
-module.exports = { ISSUES, linkHint, candidatesFor, refreshLinkIssues, linkClientToCase, keepRecordForCase };
+module.exports = { ISSUES, HOLD_CLEAR, linkHint, normTitle, recordTitle, casesByNormTitle, candidatesFor, refreshLinkIssues, releaseStaleHolds, linkClientToCase, keepRecordForCase };

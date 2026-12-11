@@ -190,7 +190,11 @@ function caseFlags(caseDoc, invoices, trackedClients = [], payments = null, now 
   const open = caseDoc.status !== "closed";
   // A case billing removed from Case Setup (terminated, not a client) stays off the list.
   const dismissed = !!(caseDoc.setupDismissed && caseDoc.setupDismissed.at);
-  const autoCreate = !tracked && !dismissed && shouldAutoCreate(caseDoc, invoices);
+  // An unlinked hand-entered record seems to be this case (functions/duplicates.js): no new
+  // record is created and the case stays off "New MyCase cases" (billing links or combines
+  // it on Link problems; linkIssues.releaseStaleHolds lifts the hold if that record goes).
+  const held = !tracked && caseDoc.autoCreateHeld === true;
+  const autoCreate = !tracked && !dismissed && !held && shouldAutoCreate(caseDoc, invoices);
   const only = trackedClients.length === 1 && typeof trackedClients[0] === "object" ? trackedClients[0] : null;
   // Paid in full already (e.g. the whole flat fee on the initial invoice): no plan needed.
   const paidCents = invoices.filter((i) => i.status !== "draft").reduce((t, i) => t + cents(i.paid), 0);
@@ -210,9 +214,9 @@ function caseFlags(caseDoc, invoices, trackedClients = [], payments = null, now 
   // even if intake has not renamed it yet (Monu Lnu paid $4,500 on 12/02/2026).
   const paidReal = invoices.some((i) => i.status !== "draft" && cents(i.paid) > 0 && !isConsultFee(i));
   const group = setupGroup(caseDoc) === "potential" && paidReal ? "client" : setupGroup(caseDoc);
-  const paidNoPlan = open && !tracked && !dismissed && !autoCreate && openBalanceCents === 0 && paidCents > 0 && !paidInFull
+  const paidNoPlan = open && !tracked && !dismissed && !held && !autoCreate && openBalanceCents === 0 && paidCents > 0 && !paidInFull
     && recent && group === "client" && paidReal;
-  const needsSetup = open && !tracked && !autoCreate && !dismissed && (openBalanceCents > 0 || paidNoPlan);
+  const needsSetup = open && !tracked && !autoCreate && !dismissed && !held && (openBalanceCents > 0 || paidNoPlan);
   return {
     openBalance: openBalanceCents / 100,
     invoiceCount: invoices.filter((i) => i.status !== "draft").length,

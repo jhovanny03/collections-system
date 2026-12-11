@@ -46,7 +46,7 @@ export default function AgingReport() {
     const q = search.trim().toLowerCase();
     return owing.filter(
       (r) =>
-        (status === "all" || r.status === status) &&
+        (status === "all" || (status === "filed" ? String(r.caseStatus || "").toUpperCase() === "FILED" : r.status === status)) &&
         (caseType === "Any" || r.caseType === caseType) &&
         (source === "Any" || r.source === source) &&
         (!q || r.name.toLowerCase().includes(q) || (r.caseTitle || "").toLowerCase().includes(q))
@@ -158,6 +158,7 @@ export default function AgingReport() {
             <MenuItem value="active">Active</MenuItem>
             <MenuItem value="paused">Paused</MenuItem>
             <MenuItem value="all">Active + paused</MenuItem>
+            <MenuItem value="filed">Filed cases</MenuItem>
           </TextField>
           <TextField size="small" select label="Case type" value={caseType} onChange={(e) => reset(setCaseType)(e.target.value)} sx={{ minWidth: 170 }}>
             {caseTypes.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}

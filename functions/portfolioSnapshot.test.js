@@ -54,3 +54,33 @@ test("mycaseDocFor: a multi-case client compares against the sum of its cases' o
   assert.equal(mycaseDocFor({ mycaseCaseId: "1" }, cases).openBalance, 1000.1); // single case unchanged
   assert.equal(mycaseDocFor({}, cases), undefined);
 });
+
+test("pay when able / pro bono clients are out of Outstanding, Aging and Past due", () => {
+  const now = new Date(2026, 11, 20, 12);
+  const pay = (date) => ({ date, amount: 500 });
+  // Paid Aug only: a normal client owes Sep … Dec ($2,000).
+  const behind = (id, extra = {}) => ({ ...client(id, [pay("2026-08-15")]), ...extra });
+  const s = computeSnapshot([
+    behind("normal"),
+    behind("able", { paymentArrangement: "pay_when_able", arrangementSince: "2026-09-01T12:00:00Z", arrangementBy: "Ana", arrangementNote: "attorney approved low bono" }),
+    behind("bono", { paymentArrangement: "pro_bono", arrangementSince: "2026-09-01T12:00:00Z", arrangementNote: "pro bono" }),
+  ], now);
+  assert.equal(s.summary.outstanding, 2000);
+  assert.equal(s.summary.outstandingClients, 1);
+  assert.equal(s.summary.receivable.amount, 2000);
+  assert.equal(s.summary.receivable.clients, 1);
+  assert.equal(s.summary.planEnded.clients, 0);
+  assert.equal(s.summary.month.expected, 0);
+  assert.deepEqual(s.summary.payWhenAble, { clients: 1, balance: 5500 });
+  assert.deepEqual(s.summary.proBono, { clients: 1, writtenOff: 5500 });
+  const able = s.rows.find((r) => r.id === "able");
+  assert.equal(able.arrangement, "pay_when_able");
+  assert.equal(able.amountDue, 0);
+  assert.equal(able.balance, 5500);
+  assert.equal(able.callPriority, undefined); // not on the call list
+  assert.deepEqual(able.arrangementInfo, { since: "2026-09-01", by: "Ana", note: "attorney approved low bono" });
+  const bono = s.rows.find((r) => r.id === "bono");
+  assert.equal(bono.balance, 0);
+  assert.equal(bono.writtenOff, 5500);
+  assert.ok(!s.health.some((h) => h.id === "able" || h.id === "bono"));
+});

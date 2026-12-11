@@ -26,6 +26,7 @@ import CommunicationLog from "./CommunicationLog";
 import PaymentPromise from "./PaymentPromise";
 import InvoiceAdjustments from "./InvoiceAdjustments";
 import ClientActions from "./ClientActions";
+import ArrangementChip, { arrangementBalanceText } from "./ArrangementChip";
 import CertificationControl from "./CertificationControl";
 import PromiseRecordCard from "./PromiseRecord";
 import LetterDrafter from "./LetterDrafter";
@@ -137,6 +138,7 @@ function ClientDashboard() {
                   <Chip size="small" variant="outlined" color="info" label={`Skipped: ${client.skipMonths.length} month${client.skipMonths.length === 1 ? "" : "s"} (moved to the end)`} />
                 </Tooltip>
               )}
+              <ArrangementChip client={client} />
               {client.paymentHold?.active && <Chip size="small" label="On hold" color="warning" />}
               {client.awaitingPlan && <Chip size="small" label="Waiting for a plan" color="info" />}
               {client.waitingCertification?.since && <Chip size="small" label={`Waiting for U visa certification since ${client.waitingCertification.since}`} color="info" />}
@@ -191,7 +193,7 @@ function ClientDashboard() {
 
         <Tiles min={170} gap={1.5} sx={{ mt: 2.5 }}>
           <StatCard label="Owed now" value={row?.amountDue ? money(row.amountDue) : "$0"} sub={row?.amountDue ? `${row.missedMonths} installment${row.missedMonths === 1 ? "" : "s"} unpaid` : "Up to date"} tone={row?.amountDue ? "bad" : "good"} help="Installments due by today (the 15th of each month) that are not fully paid." />
-          <StatCard label="Balance left" value={money(row?.balance)} sub={row?.paidInFull ? "Paid in full" : "On the plan"} />
+          <StatCard label="Balance left" value={money(row?.balance)} sub={row?.arrangement ? arrangementBalanceText(row.arrangement, row.balance, row.writtenOff) : row?.paidInFull ? "Paid in full" : "On the plan"} />
           <StatCard
             label="Monthly"
             value={plans.length > 1 ? `${plans.length} plans` : monthlyNow ? money(monthlyNow) : "—"}

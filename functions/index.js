@@ -117,6 +117,9 @@ function getInstallmentAmountForDate(client, date) {
  * no plan owes more than one month, for the total missed this month across its plans.
  */
 function computeFollowUpItemForClient(clientDoc, anchorDate) {
+  // Pay when able / pro bono (src/billing/arrangement.js): no installment ever falls due, never on the list.
+  const arr = (clientDoc.data() || {}).paymentArrangement;
+  if (arr === "pay_when_able" || arr === "pro_bono") return null;
   const item = installmentFollowUp(clientDoc, anchorDate);
   const client = clientDoc.data();
   // An initial payment that was refunded or never paid puts the client in "behind".
@@ -733,6 +736,7 @@ const {
   createFirestoreStore, setupCase, addCaseToClient, mergeClientInto, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem, retagCase,
 } = require("./mycasePaymentsStore");
 const { linkClientToCase, keepRecordForCase } = require("./linkIssues");
+const { combineDuplicateRecord } = require("./duplicates");
 
 const MYCASE_FEED_TOKEN = defineSecret("MYCASE_FEED_TOKEN");
 const MYCASE_FEED_URL = defineString("MYCASE_FEED_URL");
@@ -1054,6 +1058,22 @@ exports.keepMyCaseRecord = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(as
     return await keepRecordForCase(appDb(), { caseId, clientId, by: email });
   } catch (err) {
     throw new functions.https.HttpsError("failed-precondition", err.message || "Could not save.");
+  }
+});
+
+/* Case Setup, "Link problems": an unlinked hand-entered record and the record the sync
+ * created from MyCase for the same case. The hand record is kept (notes, promises, letters)
+ * and takes the MyCase case, invoices, plan and payments; the MyCase one is closed.
+ * dryRun returns the planned changes without writing. Admins only. */
+exports.combineDuplicateRecord = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(async (data, context) => {
+  const email = await requireAdmin(context);
+  const keepId = String((data && data.keepId) || "");
+  const dupId = String((data && data.dupId) || "");
+  if (!SAFE_ID.test(keepId) || !SAFE_ID.test(dupId)) throw new functions.https.HttpsError("invalid-argument", "keepId and dupId required.");
+  try {
+    return await combineDuplicateRecord(appDb(), { keepId, dupId, by: email, dryRun: !!(data && data.dryRun), force: !!(data && data.force) });
+  } catch (err) {
+    throw new functions.https.HttpsError("failed-precondition", err.message || "Could not combine.");
   }
 });
 

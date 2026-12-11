@@ -11,6 +11,8 @@ import { planViews, sortedPlans } from "../billing/plans";
 import { parseDate, todayYMD } from "../utils/dates";
 import { stretches } from "../billing/amountChange";
 import { Section } from "../ui/kit";
+import { arrangementOf, PRO_BONO } from "../billing/arrangement";
+import { arrangementBalanceText, arrangementDetails, arrangementInfo } from "./ArrangementChip";
 
 const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -24,7 +26,7 @@ const shortDate = (d) => (d ? d.toLocaleDateString("en-US", { month: "short", da
 /** One plan: every installment (past and future) with what paid it, as of today. */
 export function planRows(view, today = new Date()) {
   const far = new Date(today.getFullYear() + 30, 0, 1);
-  const { months, balance, paidTotal } = planLedger(view, far, today);
+  const { months, balance, paidTotal, writtenOff = 0, arrangement = null } = planLedger(view, far, today);
   const cur = ymOf(today);
   const rows = months.map((m) => {
     const left = Math.max(0, m.amount - m.paid);
@@ -35,7 +37,8 @@ export function planRows(view, today = new Date()) {
     else status = m.paid > 0.005 ? "part" : "missed";
     return { ...m, left, status };
   });
-  return { rows, balance, paidTotal, total: balance + paidTotal, endYm: months.length ? months[months.length - 1].ym : null };
+  // Pro bono: the plan's total still includes what was written off.
+  return { rows, balance, paidTotal, writtenOff, arrangement, total: balance + writtenOff + paidTotal, endYm: months.length ? months[months.length - 1].ym : null };
 }
 
 const STATUS = {
@@ -49,7 +52,7 @@ const STATUS = {
 
 function PlanLedger({ view, title, today }) {
   const [all, setAll] = useState(false);
-  const { rows, balance, paidTotal, total, endYm } = useMemo(() => planRows(view, today), [view, today]);
+  const { rows, balance, paidTotal, writtenOff, arrangement, total, endYm } = useMemo(() => planRows(view, today), [view, today]);
   const cur = ymOf(today);
   // Around today: the last 6 months and the next 6, unless "show all".
   const found = rows.findIndex((r) => r.ym >= cur);
@@ -64,7 +67,7 @@ function PlanLedger({ view, title, today }) {
       <Section title={title} subtitle="Due on the 15th · same math as Home and Reports" pad={false}
         action={rows.length > shown.length || all ? <Button size="small" onClick={() => setAll((x) => !x)}>{all ? "Around today" : `Show all ${rows.length}`}</Button> : null}>
         {rows.length === 0 ? (
-          <Typography color="text.secondary" sx={{ px: 2.25, pb: 2 }}>No installments on this plan.</Typography>
+          <Typography color="text.secondary" sx={{ px: 2.25, pb: 2 }}>{arrangement ? (arrangement === PRO_BONO ? "Pro bono: no installments fall due." : "Pays when able: no installments fall due.") : "No installments on this plan."}</Typography>
         ) : (
           <Table size="small">
             <TableHead>
@@ -89,7 +92,7 @@ function PlanLedger({ view, title, today }) {
         <Section title="Plan">
           <Typography variant="body2"><b>{money(total)}</b> in installments{endYm ? <> · ends <b>{monthName(endYm, true)}</b></> : null}</Typography>
           <LinearProgress variant="determinate" value={pct} color="success" sx={{ height: 8, borderRadius: 99, my: 1.25 }} />
-          <Typography variant="body2" color="text.secondary">{money(paidTotal)} paid · {money(balance)} left{behind.length ? ` · ${behind.length} installment${behind.length === 1 ? "" : "s"} behind` : ""}</Typography>
+          <Typography variant="body2" color="text.secondary">{money(paidTotal)} paid · {arrangement ? `${arrangement === PRO_BONO ? "$0 left · " : ""}${arrangementBalanceText(arrangement, balance, writtenOff)}` : `${money(balance)} left`}{behind.length ? ` · ${behind.length} installment${behind.length === 1 ? "" : "s"} behind` : ""}</Typography>
         </Section>
         <Section title="Monthly amounts" subtitle="Change them on Plan & invoices">
           <Stack spacing={0.75}>
@@ -120,6 +123,8 @@ export default function ProfileOverview({ client, today = new Date() }) {
   if (isWaitingCertification(client)) notes.push(["info", "Waiting for the U visa certification: the monthly plan starts once it is recorded."]);
   if (client.awaitingPlan) notes.push(["info", "Waiting for a plan: set it up on Case Setup."]);
   if (client.payInFull) notes.push(["success", client.payInFullDue ? `Pay in full: the rest is due by ${client.payInFullDue}.` : "Pay in full: no monthly plan."]);
+  const arrangement = status === "closed" ? null : arrangementOf(client);
+  if (arrangement) notes.push(["info", `${arrangement === PRO_BONO ? "Pro bono: owes nothing; whatever was left is written off. Payments already made stay in history." : "Pays when able: no monthly installment falls due, so never late; any payment lowers the balance."} ${arrangementDetails(arrangementInfo({ client }))}`.trim()]);
   if (initialOwed > 0.005) notes.push(["warning", `Initial payment not paid: ${money(initialOwed)} (followed up on Initial payments).`]);
   if (!client.payInFull && !client.awaitingPlan && !client.expectedAnchor && !client.firstInstallmentDate && !plans.length) notes.push(["warning", "No first installment date, so no plan can be worked out."]);
 

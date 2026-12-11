@@ -22,6 +22,7 @@ import { PageHeader } from "./ui/kit";
 import { callLink } from "./billing/contact";
 import ClientPanel, { initials } from "./Clients/ClientPanel";
 import { csvCell } from "./utils/csv";
+import ArrangementChip from "./ClientDashboard/ArrangementChip";
 
 const VIEWS = [
   // Same rule as Home and Reports: active plans only (paused clients have their own view).
@@ -29,11 +30,13 @@ const VIEWS = [
   { key: "ended", label: "Plan ended", test: (r) => r.planEnded && r.status === "active" && r.inPlan },
   { key: "nocontact", label: "No contact 30d+", test: (r) => r.needsContact },
   { key: "waiting", label: "Waiting for a plan", test: (r) => r.awaitingPlan && r.status !== "closed" },
-  { key: "current", label: "Current", test: (r) => r.inPlan && r.amountDue <= 0 && r.balance > 0 && r.status === "active" },
+  { key: "current", label: "Current", test: (r) => r.inPlan && !r.arrangement && r.amountDue <= 0 && r.balance > 0 && r.status === "active" },
   { key: "all", label: "All", test: () => true },
   { key: "paused", label: "Paused", test: (r) => r.status === "paused" },
   { key: "hold", label: "On hold", test: (r) => r.onHold },
   { key: "paid", label: "Paid in full", test: (r) => r.paidInFull },
+  // Pay when able / pro bono (src/billing/arrangement.js): no installments fall due.
+  { key: "arrangement", label: "Pay when able / pro bono", test: (r) => !!r.arrangement && r.status !== "closed" },
   { key: "closed", label: "Closed", test: (r) => r.status === "closed" },
 ];
 const contactTime = (r) => (r.lastContact?.at ? new Date(r.lastContact.at).getTime() : 0);
@@ -51,6 +54,7 @@ function statusChip(r) {
   if (r.status === "closed") return <Chip size="small" label="Closed" />;
   if (r.status === "paused") return <Chip size="small" label="Paused" color="warning" variant="outlined" />;
   if (r.awaitingPlan) return <Chip size="small" label="Waiting for plan" color="info" variant="outlined" />;
+  if (r.arrangement) return <ArrangementChip row={r} />;
   if (r.paidInFull) return <Chip size="small" label="Paid in full" color="success" variant="outlined" />;
   if (r.amountDue > 0) return <Chip size="small" label={r.planEnded ? "Plan ended" : `${r.missedMonths} mo behind`} color={r.missedMonths >= 3 || r.planEnded ? "error" : "secondary"} />;
   if (r.inPlan) return <Chip size="small" label="Current" color="success" />;
@@ -60,6 +64,8 @@ function statusDot(r) {
   if (r.status === "closed") return ["Closed", "text.disabled"];
   if (r.status === "paused") return ["Paused", "warning.main"];
   if (r.awaitingPlan) return ["Waiting for plan", "info.main"];
+  // The chip next to the name says which arrangement; the dot says where the money stands.
+  if (r.arrangement) return [r.arrangement === "pro_bono" ? `Nothing owed (written off ${money(r.writtenOff)})` : `${money(r.balance)} left · pays when able`, r.arrangement === "pro_bono" ? "secondary.main" : "info.main"];
   if (r.paidInFull) return ["Paid in full", "success.main"];
   if (r.amountDue > 0) return [r.planEnded ? "Plan ended" : `${r.missedMonths} mo behind`, r.missedMonths >= 3 || r.planEnded ? "error.main" : "secondary.main"];
   if (r.inPlan) return ["Current", "success.main"];
@@ -241,7 +247,10 @@ export default function ClientList() {
                   }}>
                   <Box sx={{ width: 34, height: 34, borderRadius: "50%", display: "grid", placeItems: "center", fontWeight: 800, fontSize: 12, bgcolor: alpha(theme.palette.primary.main, 0.1), color: "primary.main" }}>{initials(r.name)}</Box>
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="body2" fontWeight={800} noWrap>{r.name}</Typography>
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0 }}>
+                      <Typography variant="body2" fontWeight={800} noWrap>{r.name}</Typography>
+                      {r.arrangement && <ArrangementChip row={r} sx={{ height: 18, fontSize: 10.5, flexShrink: 0 }} />}
+                    </Stack>
                     <Typography variant="caption" color="text.secondary" noWrap component="div">
                       {r.caseType && r.caseType !== "—" ? `${r.caseType} · ` : ""}
                       <Box component="span" sx={{ color, fontWeight: 800 }}>● {label}</Box>

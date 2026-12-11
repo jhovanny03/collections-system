@@ -6,6 +6,7 @@
 import { clientPosition, monthDueCollected, agingOf, clientAging, monthMoneySplit, installmentPaidBetween, installmentPaymentsBetween, AGING_BUCKETS } from "./ledger";
 import { parseDate } from "../utils/dates";
 import { lastContactOf, needsContact } from "./contact";
+import { arrangementOf } from "./arrangement";
 export { AGING_BUCKETS };
 
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -101,7 +102,7 @@ export function clientRows(clients, asOf = new Date()) {
     try {
       pos = clientPosition(c, asOf);
     } catch (e) {
-      pos = { pastDue: 0, thisMonth: 0, owedNow: 0, monthsBehind: 0, balance: 0, planEnded: false, initialOwed: 0 };
+      pos = { pastDue: 0, thisMonth: 0, owedNow: 0, monthsBehind: 0, balance: 0, planEnded: false, initialOwed: 0, arrangement: null, writtenOff: 0 };
     }
     let aging = { b0: 0, b30: 0, b60: 0, b90: 0, total: 0, oldest: null };
     let agingByInstallment = { b0: 0, b30: 0, b60: 0, b90: 0, total: 0 };
@@ -132,6 +133,9 @@ export function clientRows(clients, asOf = new Date()) {
     }
     const inPlan = !!(c.firstInstallmentDate || (c.installmentSchedule || []).length || (c.plans || []).length);
     const owed = status === "closed" ? 0 : pos.owedNow;
+    // Pay when able / pro bono (arrangement.js): nothing ever falls due, so owed, aging and
+    // expected are 0 from the ledger; the row says which, for the pages to show it.
+    const arrangement = status === "closed" ? null : arrangementOf(c);
     return {
       id: c.id,
       name: clientName(c),
@@ -143,6 +147,12 @@ export function clientRows(clients, asOf = new Date()) {
       // invoices still to tag on Case Setup), or typed by hand (no MyCase case link).
       source: c.source === "mycase" ? "MyCase" : c.invoiceRoles && Object.keys(c.invoiceRoles).length ? "Rebuilt from MyCase" : c.typedPayments ? "MyCase, invoices to tag" : "Typed by hand",
       inPlan,
+      // "pay_when_able" | "pro_bono" | null. Pay when able: balance is still owed. Pro bono:
+      // balance 0, writtenOff = what was left.
+      arrangement,
+      writtenOff: arrangement ? pos.writtenOff || 0 : 0,
+      // Since when, by whom and why, for the chip's tooltip on lists.
+      arrangementInfo: arrangement ? { since: parseDate(c.arrangementSince) ? ymdOf(parseDate(c.arrangementSince)) : null, by: c.arrangementBy || "", note: c.arrangementNote || "" } : null,
       onHold: !!c.paymentHold?.active,
       // Every installment due by today and not paid (this month's included once the 15th passed).
       amountDue: owed,
@@ -173,7 +183,7 @@ export function clientRows(clients, asOf = new Date()) {
       lastContact: lastContactOf(c),
       // Owes money and nobody reached them in 30+ days (calls from RingCentral or logged by hand).
       needsContact: status !== "closed" && needsContact(c, owed, asOf),
-      paidInFull: inPlan && pos.balance <= 0 && owed <= 0,
+      paidInFull: inPlan && !arrangement && pos.balance <= 0 && owed <= 0,
       // Every month of the plan has passed and money is still owed.
       planEnded: owed > 0 && pos.planEnded,
     };
@@ -184,7 +194,11 @@ export function clientRows(clients, asOf = new Date()) {
 export function summarize(rows, payments, asOf = new Date()) {
   const open = rows.filter((r) => r.status !== "closed");
   // Clients still paying: on a plan, not paused, with money left (paid-in-full plans excluded).
-  const plan = open.filter((r) => r.inPlan && r.status !== "paused" && (r.balance > 0 || r.amountDue > 0));
+  // Clients on a payment arrangement (pay when able / pro bono) are not "still paying": no
+  // installment falls due, so they are out of the rates too (counted apart below).
+  const plan = open.filter((r) => r.inPlan && !r.arrangement && r.status !== "paused" && (r.balance > 0 || r.amountDue > 0));
+  const payWhenAble = open.filter((r) => r.arrangement === "pay_when_able");
+  const proBono = open.filter((r) => r.arrangement === "pro_bono");
   // Owed and past due count everyone who is not closed (paused clients and new clients
   // without a plan yet included), the same clients as the Aging buckets, so the numbers
   // agree: after the 15th, Outstanding = Aging total and Past due this month = 0-30.
@@ -238,7 +252,7 @@ export function summarize(rows, payments, asOf = new Date()) {
 
   return {
     asOf,
-    clients: { total: rows.length, open: open.length, inPlan: plan.length, paidInFull: open.filter((r) => r.inPlan && r.balance <= 0 && r.amountDue <= 0).length, paused: open.filter((r) => r.status === "paused").length, closed: rows.length - open.length, onHold: open.filter((r) => r.onHold).length, awaitingPlan: open.filter((r) => r.awaitingPlan).length },
+    clients: { total: rows.length, open: open.length, inPlan: plan.length, paidInFull: open.filter((r) => r.inPlan && !r.arrangement && r.balance <= 0 && r.amountDue <= 0).length, paused: open.filter((r) => r.status === "paused").length, closed: rows.length - open.length, onHold: open.filter((r) => r.onHold).length, awaitingPlan: open.filter((r) => r.awaitingPlan).length },
     // Owed now: every installment due by today and not paid, all plans.
     outstanding: owing.reduce((s, r) => s + r.amountDue, 0),
     outstandingClients: owing.length,
@@ -258,6 +272,10 @@ export function summarize(rows, payments, asOf = new Date()) {
       notDueYet,
     },
     planEnded: { clients: ended.length, amount: ended.reduce((s, r) => s + r.amountDue, 0) },
+    // Payment arrangements: out of Outstanding, Aging, Past due and the collection rate.
+    // Pay when able still owes its balance (not in leftOnPlans); pro bono's rest is written off.
+    payWhenAble: { clients: payWhenAble.length, balance: payWhenAble.reduce((s, r) => s + r.balance, 0) },
+    proBono: { clients: proBono.length, writtenOff: proBono.reduce((s, r) => s + r.writtenOff, 0) },
     // Not in Outstanding / Aging: intake's (Initial payments page).
     initialUnpaid: { clients: open.filter((r) => r.initialOwed > 0.005).length, amount: open.reduce((s, r) => s + r.initialOwed, 0) },
     current: { clients: plan.length - owing.length, rate: plan.length ? (plan.length - owing.length) / plan.length : null },

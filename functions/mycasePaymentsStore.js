@@ -22,6 +22,21 @@ async function inChunks(list, size, fn) {
   for (let i = 0; i < list.length; i += size) await fn(list.slice(i, i + size));
 }
 
+/** Map of MyCase case ID -> clients on that case (loadClientsByCaseId's shape). */
+function groupClientsByCase(clients) {
+  const map = new Map();
+  for (const c of clients) {
+    // A duplicate billing set aside on "Link problems" is never matched to its case.
+    if (c.mycaseExcluded) continue;
+    // Every case the client follows (main case first): each brings its payments here.
+    for (const caseId of caseIdsOf(c)) {
+      if (!map.has(caseId)) map.set(caseId, []);
+      map.get(caseId).push(c);
+    }
+  }
+  return map;
+}
+
 function createFirestoreStore(db) {
   const store = {
     async getCursor(kind) {
@@ -42,9 +57,19 @@ function createFirestoreStore(db) {
     async upsertMirror(kind, rows) {
       const col = db.collection(MIRROR[kind]);
       const syncedAt = new Date().toISOString();
-      await inChunks(rows, BATCH, async (chunk) => {
+      // A deleted invoice is two writes (mirror delete + log): smaller chunks stay under 500.
+      await inChunks(rows, kind === "invoices" ? 240 : BATCH, async (chunk) => {
         const batch = db.batch();
-        for (const r of chunk) batch.set(col.doc(String(r.id)), { ...toMirrorDoc(kind, r), syncedAt }, { merge: true });
+        for (const r of chunk) {
+          // An invoice deleted in MyCase (the integration's nightly sweep sets deleted_at):
+          // drop it from the mirror so it stops counting anywhere, and keep a record of it.
+          if (kind === "invoices" && r.deleted_at) {
+            batch.delete(col.doc(String(r.id)));
+            batch.set(db.collection("mycaseDeletedInvoices").doc(String(r.id)), { ...toMirrorDoc(kind, r), deletedAt: r.deleted_at, removedAt: syncedAt });
+            continue;
+          }
+          batch.set(col.doc(String(r.id)), { ...toMirrorDoc(kind, r), syncedAt }, { merge: true });
+        }
         await batch.commit();
       });
     },
@@ -73,19 +98,9 @@ function createFirestoreStore(db) {
     },
 
     async loadClientsByCaseId() {
-      const map = new Map();
-      const snap = await db.collection("clients").get();
-      snap.forEach((d) => {
-        const data = d.data();
-        // A duplicate billing set aside on "Link problems" is never matched to its case.
-        if (data.mycaseExcluded) return;
-        // Every case the client follows (main case first): each brings its payments here.
-        for (const caseId of caseIdsOf(data)) {
-          if (!map.has(caseId)) map.set(caseId, []);
-          map.get(caseId).push({ id: d.id, ...data });
-        }
-      });
-      return map;
+      const all = [];
+      (await db.collection("clients").get()).forEach((d) => all.push({ id: d.id, ...d.data() }));
+      return groupClientsByCase(all);
     },
 
     /** Recompute openBalance / needsSetup / trackedClientId. Returns how many need setup. */
@@ -368,17 +383,21 @@ function createFirestoreStore(db) {
     async autoCreatePending() {
       const snap = await db.collection(MIRROR.cases).where("autoCreate", "==", true).get();
       if (snap.empty) return 0;
-      const byCase = await store.loadClientsByCaseId();
-      let created = 0;
+      // One read of the clients serves both lookups: who is on each case, and the unlinked
+      // hand-entered records that may already be a case's client (functions/duplicates.js).
+      const ctx = await intakeContext(db);
+      let created = 0; let held = 0;
       for (const d of snap.docs) {
         // One bad case must not stop the hourly run for the rest.
         try {
-          const r = await createIntakeClient(db, d.id, byCase);
+          const r = await createIntakeClient(db, d.id, ctx.byCase, ctx.hand);
           if (r.created) created++;
+          if (r.reason === "held") held++;
         } catch (e) {
           console.warn(`Auto-create failed for case ${d.id}:`, e && e.message);
         }
       }
+      if (held) console.log(`Auto-create: ${held} case(s) held for an existing unlinked record (Case Setup → Link problems).`);
       return created;
     },
 
@@ -542,15 +561,37 @@ async function caseData(db, caseId) {
  * payments made so far. The record id is fixed per case (mycase_<caseId>), so two runs can
  * never create it twice.
  */
-async function createIntakeClient(db, caseId, clientsByCaseId) {
+/** The clients read once for a run of auto-creates: byCase, and the unlinked hand records. */
+async function intakeContext(db) {
+  const { buildHandIndex } = require("./duplicates");
+  const all = [];
+  (await db.collection("clients").get()).forEach((d) => all.push({ id: d.id, ...d.data() }));
+  return { byCase: groupClientsByCase(all), hand: buildHandIndex(all) };
+}
+
+async function createIntakeClient(db, caseId, clientsByCaseId, handIndex) {
   const store = createFirestoreStore(db);
   const caseRef = db.collection(MIRROR.cases).doc(String(caseId));
   const caseSnap = await caseRef.get();
   if (!caseSnap.exists) return { created: false, reason: "no_case" };
-  const tracked = (clientsByCaseId || await store.loadClientsByCaseId()).get(String(caseId)) || [];
+  if (!clientsByCaseId || !handIndex) {
+    const ctx = await intakeContext(db);
+    clientsByCaseId = clientsByCaseId || ctx.byCase;
+    handIndex = handIndex || ctx.hand;
+  }
+  const tracked = clientsByCaseId.get(String(caseId)) || [];
   if (tracked.length) {
     await caseRef.set({ autoCreate: false }, { merge: true });
     return { created: false, reason: "already_tracked" };
+  }
+  // A hand-entered record linked to the MyCase contact page (or carrying only the case
+  // title) is not on the case by id, but it is this client: creating a record would make a
+  // duplicate. The case waits for billing on Link problems (link, or combine).
+  const { findHandRecordsFor, holdFields } = require("./duplicates");
+  const hits = await findHandRecordsFor(db, { ...caseSnap.data(), id: String(caseId) }, handIndex);
+  if (hits.length) {
+    await caseRef.set(holdFields(hits), { merge: true });
+    return { created: false, reason: "held", heldForClientId: hits[0].client.id, rule: hits[0].rule };
   }
   const { invoices, payments } = await caseData(db, caseId);
   const clientDoc = buildIntakeClient({ caseDoc: caseSnap.data(), invoices, payments });
@@ -1027,5 +1068,5 @@ async function dismissReviewItem(db, reviewId, byEmail) {
 
 module.exports = {
   createFirestoreStore, setupCase, addCaseToClient, mergeClientInto, createIntakeClient, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem,
-  retagCase, writeRebuild, assertRebuildDatabase, REBUILD_DATABASE, importCaseHistory,
+  retagCase, writeRebuild, assertRebuildDatabase, REBUILD_DATABASE, importCaseHistory, groupClientsByCase,
 };
