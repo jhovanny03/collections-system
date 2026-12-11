@@ -21,6 +21,7 @@ import { money } from "./billing/portfolio";
 import { PageHeader } from "./ui/kit";
 import { callLink } from "./billing/contact";
 import ClientPanel, { initials } from "./Clients/ClientPanel";
+import { csvCell } from "./utils/csv";
 
 const VIEWS = [
   // Same rule as Home and Reports: active plans only (paused clients have their own view).
@@ -171,10 +172,9 @@ export default function ClientList() {
   };
 
   const exportCsv = () => {
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const head = ["Client", "Case title", "Case type", "MyCase stage", "Status", "Months behind", "Owed now", "Balance left", "Last payment", "Source", "MyCase link"];
     const body = list.map((r) => [r.name, r.caseTitle, r.caseType, r.mycaseStage || "", r.status, r.missedMonths, r.amountDue.toFixed(2), r.balance.toFixed(2), r.lastPayment?.date || "", r.source, r.myCaseLink]);
-    const url = URL.createObjectURL(new Blob([[head, ...body].map((x) => x.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([[head, ...body].map((x) => x.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `clients-${view}.csv`;

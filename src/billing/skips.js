@@ -11,9 +11,11 @@
 //   skipHistory  [{action: "skip"|"unskip", months, reason, note, by, at}]
 import { planLedger, clientPosition, planProjection } from "./ledger";
 import { planViews } from "./plans";
-import { parseDate } from "../utils/dates";
+import { parseDate, todayYMD } from "../utils/dates";
 
 export const SKIP_REASONS = ["Hardship", "Attorney approved", "Billing error", "Case on hold", "Other"];
+/** Reason written on the months skipped when a paused client is resumed. */
+export const PAUSE_REASON = "Paused";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 export const ymOf = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
@@ -105,4 +107,46 @@ export function skipChange({ current = [], next = [], notes = {}, reason = "", n
   if (added.length) history.push({ action: "skip", months: added, reason, note, by: by.name, uid: by.uid || "", at });
   if (removed.length) history.push({ action: "unskip", months: removed, reason: "", note, by: by.name, uid: by.uid || "", at });
   return { skipMonths: [...after].sort(), skipNotes, history, added, removed };
+}
+
+/**
+ * Months whose installment fell due while the client was paused: their 15th is after
+ * `pauseStartedAt` and no later than `now`. Same rule as the ledger (a month is due from
+ * 00:00 on its 15th; while paused, months due by the pause still count). pauseStartedAt may
+ * be a Firestore Timestamp, ISO text or a Date; none gives no months.
+ */
+export function pausedMonths(pauseStartedAt, now = new Date()) {
+  const from = parseDate(pauseStartedAt);
+  const to = parseDate(now);
+  if (!from || !to || to <= from) return [];
+  const cursor = new Date(from.getFullYear(), from.getMonth(), 15);
+  if (cursor <= from) cursor.setMonth(cursor.getMonth() + 1);
+  const out = [];
+  for (let guard = 0; cursor <= to && guard < 600; guard++) {
+    out.push(ymOf(cursor));
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return out;
+}
+
+/**
+ * Resuming a paused client: the months that fell due while paused are skipped (moved to the
+ * end of the plan like any skip), so resuming adds no past-due months. Only months the
+ * plan(s) had an installment in, and not already skipped. Returns skipChange's result
+ * (added is empty when there is nothing to skip). Skipped months are client-wide, so
+ * every plan of a multi-plan client (all paused together) is covered.
+ */
+export function resumeChange(client, now = new Date(), by, at = new Date().toISOString()) {
+  const current = [...new Set((client.skipMonths || client.skippedMonths || []).map(String))].sort();
+  const notes = client.skipNotes || {};
+  const from = parseDate(client.pauseStartedAt);
+  const candidates = from ? pausedMonths(from, now).filter((ym) => !current.includes(ym)) : [];
+  if (!candidates.length) return skipChange({ current, next: current, notes, by, at });
+  // Months with an installment had the client not been paused.
+  const due = new Set();
+  for (const v of planViews(withSkips({ ...client, status: "active", pauseStartedAt: null }, current))) {
+    for (const m of planLedger(v, now, now).months) due.add(m.ym);
+  }
+  const months = candidates.filter((ym) => due.has(ym));
+  return skipChange({ current, next: [...current, ...months], notes, reason: PAUSE_REASON, note: `Paused ${todayYMD(from)} to ${todayYMD(now)}`, by, at });
 }

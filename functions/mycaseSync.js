@@ -11,7 +11,7 @@
 // and no Collections record points at it. Billing then tags its invoices and enters the
 // plan on the Case Setup page, which creates the client record (buildSetupClient).
 
-const { fetchFeedPage, runImport, caseIdFromLink } = require("./mycasePayments");
+const { fetchFeedPage, runImport, caseIdFromLink, rewindCursor } = require("./mycasePayments");
 const { scheduleForPlan, cleanAdjustment } = require("./plans");
 
 const MYCASE_CASE_URL = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
@@ -507,20 +507,7 @@ function buildSetupClient({ caseDoc, invoices, roles, plans, payments = [], by, 
 
 /* --------------------------------- runners --------------------------------- */
 
-/**
- * The feed is ordered by MyCase's own updated_at, but rows reach the integration's copy
- * late and out of order (an hourly copy, retries). A row that lands with a time before
- * our bookmark was skipped for good: 11 invoices of 12/03-12/04/2026 and their cases
- * never arrived until the bookmark was rewound. Each run starts this far back instead;
- * re-read rows are overwritten with the same data.
- */
-const REREAD_HOURS = 6;
-function rewindCursor(cursor, hours = REREAD_HOURS) {
-  if (!cursor || !cursor.after_updated_at) return cursor;
-  const at = new Date(cursor.after_updated_at);
-  if (Number.isNaN(at.getTime())) return cursor;
-  return { after_updated_at: new Date(at.getTime() - hours * 3600 * 1000).toISOString(), after_id: "0" };
-}
+// rewindCursor lives in mycasePayments.js (runImport uses it too) and is re-exported below.
 
 /** Pull one feed into the mirror. Returns rows read and case ids touched. */
 async function syncMirror({ store, kind, baseUrl, token, fetchImpl, pageLimit = 1000, maxPages = 200 }) {
@@ -576,7 +563,11 @@ async function runAll({ store, baseUrl, token, fetchImpl, log = console }) {
   // typed in). Only cases that had a payment row in this run.
   let received = null;
   if (store.refreshMyCaseReceived && payments.touchedCases && payments.touchedCases.size) {
-    received = await store.refreshMyCaseReceived({ caseIds: [...payments.touchedCases] });
+    try {
+      received = await store.refreshMyCaseReceived({ caseIds: [...payments.touchedCases] });
+    } catch (e) {
+      if (log.warn) log.warn("MyCase received copy not refreshed:", e.message);
+    }
   }
   // New invoices on existing clients go to MyCase Review right away (before any payment).
   let newInvoices = null;
@@ -588,8 +579,23 @@ async function runAll({ store, baseUrl, token, fetchImpl, log = console }) {
     }
   }
   // A case closed (or reopened) in MyCase closes (or reopens) its client here.
-  const closures = store.syncCaseClosures ? await store.syncCaseClosures([...touched]) : null;
-  const linkIssues = store.refreshLinkIssues ? await store.refreshLinkIssues() : null;
+  // Each step below is isolated: one throw must not skip the portfolio refresh and markRun.
+  let closures = null;
+  if (store.syncCaseClosures) {
+    try {
+      closures = await store.syncCaseClosures([...touched]);
+    } catch (e) {
+      if (log.warn) log.warn("Case closures not synced:", e.message);
+    }
+  }
+  let linkIssues = null;
+  if (store.refreshLinkIssues) {
+    try {
+      linkIssues = await store.refreshLinkIssues();
+    } catch (e) {
+      if (log.warn) log.warn("Link issues not refreshed:", e.message);
+    }
+  }
   // Last: the prepared figures for Home and the lists, from everything above.
   let portfolio = null;
   if (store.refreshPortfolio) {

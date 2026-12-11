@@ -129,7 +129,8 @@ export function AuthProvider({ children }) {
           return;
         }
 
-        const merged = { uid: firebaseUser.uid, email, displayName: firebaseUser.displayName || "", ...profileData };
+        // The sign-in account's uid and email win over anything stored on the profile.
+        const merged = { displayName: firebaseUser.displayName || "", ...profileData, uid: firebaseUser.uid, email };
         const full = { ...merged, role: roleOf(merged), name: displayNameOf(merged) };
         setActor(full);
         setUser(full);

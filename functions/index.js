@@ -55,6 +55,10 @@ function toDate(raw) {
   if (typeof raw.seconds === "number") {
     return new Date(raw.seconds * 1000);
   }
+  // A plain "YYYY-MM-DD" is that day in New York (process.env.TZ above), not UTC midnight
+  // (which is the evening before here): same as shared/utils/dates.js parseDate.
+  const ymd = typeof raw === "string" && raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) return new Date(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
   const d = new Date(raw);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -100,8 +104,10 @@ function getInstallmentAmountForDate(client, date) {
     }
   }
 
-  // Default monthly amount if no schedule segment matches
-  return 500;
+  // No schedule segment covers the month: the client's monthly amount (same as
+  // src/billing/ledger.js amountFor), 500 only when there is none.
+  const monthly = Number(client.installmentAmount);
+  return monthly > 0 ? monthly : 500;
 }
 
 /**
@@ -229,7 +235,7 @@ function followUpForPlan(clientId, client, anchorDate, { detail = false } = {}) 
     const applyTo = (a?.applyTo || "balance").toLowerCase();
     const amt = Number(a?.amount || 0);
     const dp = Number(a?.downPayment || 0);
-    return applyTo === "balance" ? sum + (amt - dp) : sum;
+    return applyTo === "balance" ? sum + Math.max(0, amt - Math.max(0, dp)) : sum;
   }, 0);
   const invoiceEffective = Math.max(0, invoiceBase + adjToBalanceTotal);
 
@@ -499,8 +505,9 @@ exports.generateFollowUpsCohort = functions.https.onCall(async (data, context) =
   const db = appDb();
 
   const anchorStr = data && data.anchorDate ? String(data.anchorDate) : null;
-  const anchor = anchorStr ? new Date(anchorStr) : new Date();
-  if (isNaN(anchor.getTime())) {
+  // "YYYY-MM-DD" is that day in New York (toDate), not UTC midnight (the day before).
+  const anchor = anchorStr ? toDate(anchorStr) : new Date();
+  if (!anchor || isNaN(anchor.getTime())) {
     throw new functions.https.HttpsError(
       "invalid-argument",
       `Invalid anchorDate: ${anchorStr}`
@@ -508,7 +515,7 @@ exports.generateFollowUpsCohort = functions.https.onCall(async (data, context) =
   }
 
   const r = await generateCohort(db, anchor, "manual");
-  return { ok: true, ...r, anchorDate: anchorStr || anchor.toISOString().slice(0, 10) };
+  return { ok: true, ...r, anchorDate: anchorStr || ymdOf(anchor) };
 });
 
 /** Builds (or refreshes) the follow-up list for the anchor's month. */
@@ -869,7 +876,8 @@ const COMPANY_DOMAIN = "rahmanlawpllc.com";
 function requireFirmAccount(context) {
   if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in required.");
   const email = String(context.auth.token.email || "").toLowerCase();
-  if (!email.endsWith(`@${COMPANY_DOMAIN}`) || context.auth.token.email_verified === false) {
+  // Verified emails only, as in firestore.rules (firm Google accounts always are).
+  if (!email.endsWith(`@${COMPANY_DOMAIN}`) || context.auth.token.email_verified !== true) {
     throw new functions.https.HttpsError("permission-denied", `Only @${COMPANY_DOMAIN} accounts can use Collections.`);
   }
   return email;
@@ -884,9 +892,14 @@ const ORIGINAL_CAPS = {
   manages: ["admin", "master"],
   terminates: ["editor", "lead", "admin", "master"],
 };
+// People removed on Users & roles (deleteUser) are listed by lowercased email; inviting
+// them again (inviteUser) lifts it. firestore.rules shuts them out the same way.
+const blockedRef = (email) => appDb().collection("blockedEmails").doc(String(email).toLowerCase());
+
 async function hasCap(context, cap) {
   const email = requireFirmAccount(context);
   if (email === MASTER_EMAIL) return email;
+  if ((await blockedRef(email).get()).exists) return null;
   const prof = (await appDb().doc(`users/${context.auth.uid}`).get()).data() || {};
   if (prof.disabled === true) return null;
   const role = String(prof.role || "basic").toLowerCase();
@@ -929,15 +942,20 @@ exports.inviteUser = functions.https.onCall(async (data, context) => {
   if (!/^\S+@\S+\.\S+$/.test(email)) throw new functions.https.HttpsError("invalid-argument", "Enter a valid email.");
   if (!email.endsWith(`@${COMPANY_DOMAIN}`)) throw new functions.https.HttpsError("invalid-argument", `Only @${COMPANY_DOMAIN} emails can be added.`);
   if (!(await knownRole(role))) throw new functions.https.HttpsError("invalid-argument", "Unknown role.");
+  const wasRemoved = (await blockedRef(email).get()).exists;
   let user;
   try {
     // No password: people sign in with their firm Google account, which takes over this
     // account (same email), so the role set here applies from their first sign-in.
     user = await admin.auth().createUser({ email, displayName: name || undefined });
   } catch (e) {
-    if (e.code === "auth/email-already-exists") throw new functions.https.HttpsError("already-exists", "A user with this email already exists.");
-    throw new functions.https.HttpsError("internal", e.message);
+    // A removed person who tried to sign in again already has a (shut out) account: reuse it.
+    if (e.code === "auth/email-already-exists" && wasRemoved) user = await admin.auth().getUserByEmail(email);
+    else if (e.code === "auth/email-already-exists") throw new functions.https.HttpsError("already-exists", "A user with this email already exists.");
+    else throw new functions.https.HttpsError("internal", e.message);
   }
+  // Invited again after being removed: lift the block.
+  if (wasRemoved) await blockedRef(email).delete();
   const [firstName, ...rest] = name.split(" ");
   await appDb().doc(`users/${user.uid}`).set({
     email, name, firstName: firstName || "", lastName: rest.join(" "), role, disabled: false,
@@ -946,14 +964,30 @@ exports.inviteUser = functions.https.onCall(async (data, context) => {
   return { uid: user.uid, email };
 });
 
-/** Users & roles: remove a person's account (profile and sign-in). Not yourself. */
+/**
+ * Users & roles: remove a person (profile and sign-in). Not yourself, never the owner.
+ * Their email goes on blockedEmails, so signing in again with Google (which makes a new
+ * account) gets them nothing; inviting them again lifts it.
+ */
 exports.deleteUser = functions.https.onCall(async (data, context) => {
-  await requireAdmin(context);
+  const by = await requireAdmin(context);
   const uid = String((data && data.uid) || "");
-  if (!uid) throw new functions.https.HttpsError("invalid-argument", "Missing user.");
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new functions.https.HttpsError("invalid-argument", "Missing user.");
   if (uid === context.auth.uid) throw new functions.https.HttpsError("failed-precondition", "You cannot delete your own account.");
+  // The sign-in account's email decides (the profile's email field is only a copy).
+  let authEmail = "";
+  try {
+    authEmail = String((await admin.auth().getUser(uid)).email || "").toLowerCase();
+  } catch (e) {
+    if (e.code !== "auth/user-not-found") throw new functions.https.HttpsError("internal", e.message);
+  }
   const prof = (await appDb().doc(`users/${uid}`).get()).data() || {};
-  if (String(prof.email || "").toLowerCase() === MASTER_EMAIL) throw new functions.https.HttpsError("failed-precondition", "The owner account cannot be deleted.");
+  const profEmail = String(prof.email || "").toLowerCase();
+  if (authEmail === MASTER_EMAIL || profEmail === MASTER_EMAIL) throw new functions.https.HttpsError("failed-precondition", "The owner account cannot be deleted.");
+  const email = authEmail || profEmail;
+  if (email && email !== by) {
+    await blockedRef(email).set({ at: admin.firestore.FieldValue.serverTimestamp(), by, uid });
+  }
   try {
     await admin.auth().deleteUser(uid);
   } catch (e) {
@@ -963,14 +997,23 @@ exports.deleteUser = functions.https.onCall(async (data, context) => {
   return { ok: true };
 });
 
+// Document ids that reach .doc(): letters, digits, "_" and "-" only (never "/").
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 /* Review actions for payments the importer would not guess about. */
 exports.resolveMyCaseReview = functions.runWith(CASE_SETUP_WARM).https.onCall(async (data, context) => {
   const email = await requireEditor(context);
+  // Review ids are `${paymentId}_${reason}` or `newinv_${invoiceId}` (mycasePaymentsStore.js).
   const reviewId = String((data && data.reviewId) || "");
   const action = String((data && data.action) || "");
-  if (!reviewId || !["retry", "dismiss", "tag"].includes(action)) {
+  if (!SAFE_ID.test(reviewId) || !["retry", "dismiss", "tag"].includes(action)) {
     throw new functions.https.HttpsError("invalid-argument", "reviewId and action (retry|dismiss|tag) required.");
   }
+  const plan = data && data.plan != null ? data.plan : null;
+  if (plan !== null && (typeof plan !== "object" || Array.isArray(plan) || JSON.stringify(plan).length > 1000)) {
+    throw new functions.https.HttpsError("invalid-argument", "Bad plan.");
+  }
+  const service = data && data.service ? String(data.service).slice(0, 200) : null;
 
   const db = appDb();
   try {
@@ -981,7 +1024,7 @@ exports.resolveMyCaseReview = functions.runWith(CASE_SETUP_WARM).https.onCall(as
     if (action === "tag") {
       // For "installment", data.plan = { monthlyAmount, startDate } makes it its own plan.
       // data.service: which service the invoice is for ("Main case", "Removal defense"...).
-      return await tagReviewItem(db, reviewId, String(data.role || ""), email, data.plan || null, data.service ? String(data.service) : null);
+      return await tagReviewItem(db, reviewId, String(data.role || "").slice(0, 40), email, plan, service);
     }
     return await retryReviewItem(db, reviewId, email);
   } catch (err) {
@@ -994,7 +1037,7 @@ exports.linkMyCaseClient = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(as
   const email = await requireEditor(context);
   const clientId = String((data && data.clientId) || "");
   const caseId = String((data && data.caseId) || "");
-  if (!clientId || !/^\d+$/.test(caseId)) throw new functions.https.HttpsError("invalid-argument", "clientId and caseId required.");
+  if (!SAFE_ID.test(clientId) || !/^\d+$/.test(caseId)) throw new functions.https.HttpsError("invalid-argument", "clientId and caseId required.");
   try {
     return await linkClientToCase(appDb(), { clientId, caseId, by: email });
   } catch (err) {
@@ -1006,7 +1049,7 @@ exports.keepMyCaseRecord = functions.runWith(CASE_SETUP_RUNTIME).https.onCall(as
   const email = await requireEditor(context);
   const clientId = String((data && data.clientId) || "");
   const caseId = String((data && data.caseId) || "");
-  if (!clientId || !/^\d+$/.test(caseId)) throw new functions.https.HttpsError("invalid-argument", "clientId and caseId required.");
+  if (!SAFE_ID.test(clientId) || !/^\d+$/.test(caseId)) throw new functions.https.HttpsError("invalid-argument", "clientId and caseId required.");
   try {
     return await keepRecordForCase(appDb(), { caseId, clientId, by: email });
   } catch (err) {
@@ -1110,7 +1153,8 @@ exports.retagMyCaseClient = functions.runWith(CASE_SETUP_WARM).https.onCall(asyn
     throw new functions.https.HttpsError("invalid-argument", "caseId required.");
   }
   // Re-tagging a client that is already tagged ("Fix invoices & plans" on the profile)
-  // rewrites its plans and payment history: admins only.
+  // rewrites its plans and payment history: admins only. needsTagging is set by the MyCase
+  // sync; firestore.rules keeps mycaseCases server-only, so billing cannot set it to skip this.
   const caseDoc = (await appDb().collection("mycaseCases").doc(caseId).get()).data() || {};
   if (!caseDoc.needsTagging) email = await requireAdmin(context);
   try {
@@ -1129,7 +1173,7 @@ exports.retagMyCaseClient = functions.runWith(CASE_SETUP_WARM).https.onCall(asyn
 
 // Unit tests only (FUNCTIONS_UNIT_TEST=1): never set in Cloud Functions, so not deployed.
 if (process.env.FUNCTIONS_UNIT_TEST === "1") {
-  module.exports._test = { agingTotals, computeFollowUpItemForClient, resolutionFor, generateCohort, overwriteCohortItems, applyMyCasePayments, promiseOutcome };
+  module.exports._test = { agingTotals, computeFollowUpItemForClient, resolutionFor, generateCohort, overwriteCohortItems, applyMyCasePayments, promiseOutcome, toDate, unpaidInitialOf, getInstallmentAmountForDate };
 }
 
 /* Terminations: the work done on a client's MyCase case (billable time entries and

@@ -37,3 +37,32 @@ test("filedUpdate: case renamed A -> F in MyCase moves ACTIVE to FILED, never ba
   assert.equal(filedUpdate({ status: "active", caseStatus: "FILED" }, { name: "A (01-25) X" }, now), null);
   assert.equal(filedUpdate({ status: "closed", caseStatus: "ACTIVE" }, { name: "F (01-25) X" }, now), null);
 });
+
+test("syncCaseClosures never puts more than 450 writes in one batch", async () => {
+  const { syncCaseClosures } = require("./caseClosures");
+  const N = 300; // one chunk; each client gets a filed update AND a closure update = 600 writes
+  const caseData = new Map();
+  const clientsByCaseId = new Map();
+  for (let i = 0; i < N; i++) {
+    caseData.set(`c${i}`, { name: "F (01-25) X", status: "closed", closedDate: "2026-11-18" });
+    clientsByCaseId.set(`c${i}`, [{ id: `cl${i}`, status: "active", caseStatus: "ACTIVE", mycaseCaseId: `c${i}` }]);
+  }
+  const sizes = [];
+  const db = {
+    collection: (name) => ({
+      doc: (id) => ({ name, id }),
+      where() { return this; },
+      get: async () => ({ docs: [] }),
+    }),
+    getAll: async (...refs) => refs.map((r) => ({ id: r.id, exists: caseData.has(r.id), data: () => caseData.get(r.id), ref: r })),
+    batch: () => {
+      let n = 0;
+      return { update: () => { n++; }, commit: async () => { sizes.push(n); } };
+    },
+  };
+  const admin = { firestore: { FieldValue: { arrayUnion: (x) => x } } };
+  const out = await syncCaseClosures(db, { caseIds: [...caseData.keys()], clientsByCaseId, admin });
+  assert.equal(out.closed, N);
+  assert.equal(sizes.reduce((a, b) => a + b, 0), 2 * N);
+  assert.ok(sizes.length > 1 && sizes.every((n) => n <= 450), JSON.stringify(sizes));
+});

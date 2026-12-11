@@ -25,7 +25,8 @@ export function briefingFacts({ s, months, daily, insights, team, sys, mycaseMon
     asOfDay: at.getDate(),
     daysInMonth: new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate(),
     outstanding: { amount: s.outstanding, clients: s.outstandingClients },
-    pastDue: { amount: s.pastDue.amount, clients: s.pastDue.clients },
+    // Before the 15th this month's installment is not due: no "missed" figures, only the flag.
+    pastDue: (s.pastDue.notDueYet != null ? s.pastDue.notDueYet : at.getDate() < 15) ? { notDueYet: true } : { amount: s.pastDue.amount, clients: s.pastDue.clients },
     leftOnPlans: s.leftOnPlans,
     clientsPaying: s.clients.inPlan,
     planEnded: { amount: s.planEnded.amount, clients: s.planEnded.clients },

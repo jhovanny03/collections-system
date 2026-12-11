@@ -74,3 +74,20 @@ describe("hand-entered clients count MyCase payments, not typed ones", () => {
     expect(withMyCasePayments({ ...typed, myCaseLink: "https://x/court_cases/1" }).payments).toEqual(typed.payments);
   });
 });
+
+describe("was the client current going into a past month", () => {
+  test("decided with payments up to that month's end, like Due vs collected", () => {
+    const { monthDueCollected } = require("./ledger");
+    // Aug, Sep paid on time; nothing in Oct or Nov; Dec 5 $1,000 pays Oct and Nov.
+    const c = { ...base, payments: [{ date: "2026-08-15", amount: 500 }, { date: "2026-09-15", amount: 500 }, { date: "2026-12-05", amount: 1000 }] };
+    const dec10 = new Date(2026, 11, 10, 12);
+    const [nov] = allocationForMonth(c, "2026-11", dec10);
+    expect(nov).toMatchObject({ due: 500, paid: 500, wasCurrent: false }); // owed October at the end of November
+    expect(monthDueCollected(c, "2026-11", new Date(2026, 10, 30, 23, 59, 59)).clients).toBe(0);
+    const [oct] = allocationForMonth(c, "2026-10", dec10);
+    expect(oct.wasCurrent).toBe(true);
+    // The month in progress: payments up to now (the Dec 5 catch-up counts).
+    const [dec] = allocationForMonth(c, "2026-12", dec10);
+    expect(dec.wasCurrent).toBe(true);
+  });
+});

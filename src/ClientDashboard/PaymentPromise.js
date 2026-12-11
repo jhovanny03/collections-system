@@ -1,6 +1,6 @@
 // src/ClientDashboard/PaymentPromise.js
 import { alpha } from "@mui/material/styles";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { doc, updateDoc, arrayUnion, addDoc, collection, getDocs, query, where } from "firebase/firestore";
 import { getActor } from "../auth/actor";
 import db from "../firebase";
@@ -28,7 +28,7 @@ import SaveIcon from "@mui/icons-material/Save";
 import CancelIcon from "@mui/icons-material/Close";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import UpcomingIcon from "@mui/icons-material/Upcoming";
-import { asDate, formatDate } from "../utils/dates";
+import { asDate, formatDate, todayYMD } from "../utils/dates";
 
 /** Brand colors (same as the rest of the app) */
 const FEDERAL_BLUE = "#000C66";
@@ -44,13 +44,16 @@ const SYRACUSE_RED = "#D34E24";
  *  ──────────────────────────────────────────────────────────── */
 export async function savePaymentPromise(clientId, promiseDate, amount, notes) {
   if (!clientId) throw new Error("Missing client id");
-  if (!promiseDate || !amount) throw new Error("Date and amount required");
+  if (!promiseDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(promiseDate))) throw new Error("Pick the date the client promised to pay.");
+  const amt = Number(amount);
+  if (!Number.isFinite(amt) || amt <= 0) throw new Error("Enter an amount greater than 0.");
+  if (String(promiseDate) < todayYMD()) throw new Error("The promise date cannot be before today.");
 
   const actor = getActor();
   const who = actor.name;
   const updatedPromise = {
     date: promiseDate,
-    amount: parseFloat(amount),
+    amount: amt,
     notes: notes || "",
     createdBy: actor.name,
     createdByEmail: actor.email,
@@ -97,47 +100,62 @@ export async function savePaymentPromise(clientId, promiseDate, amount, notes) {
   return { updatedPromise, newLog };
 }
 
+/** Removes the client's current promise. The history record (paymentPromises) is marked
+ *  "removed" so the nightly job does not later count it as broken against the client. */
+export async function removePaymentPromise(clientId) {
+  if (!clientId) throw new Error("Missing client id");
+  await updateDoc(doc(db, "clients", clientId), { paymentPromise: null });
+  try {
+    const open = await getDocs(query(collection(db, "paymentPromises"), where("clientId", "==", clientId), where("status", "==", "open")));
+    const at = new Date().toISOString();
+    await Promise.all(open.docs.map((d) => updateDoc(d.ref, { status: "removed", removedAt: at, removedBy: getActor().name })));
+  } catch (e) {
+    console.warn("Could not mark the promise as removed:", e.message);
+  }
+}
+
 /** ──────────────────────────────────────────────────────────────
  *  Default UI component (refreshed styling, same logic)
  *  ──────────────────────────────────────────────────────────── */
-export default function PaymentPromise({ client, setClient }) {
+// The client document is live in ClientDashboard (onSnapshot), so saving only writes; the
+// new promise, note and removal appear from the listener.
+export default function PaymentPromise({ client }) {
   const [promiseDate, setPromiseDate] = useState("");
   const [promiseAmount, setPromiseAmount] = useState("");
   const [promiseNotes, setPromiseNotes] = useState("");
   const [isEditing, setIsEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const savingRef = useRef(false);
 
   const onSave = async () => {
-    if (!client?.id) return;
+    if (!client?.id || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setError("");
     try {
-      const { updatedPromise, newLog } = await savePaymentPromise(
-        client.id,
-        promiseDate,
-        promiseAmount,
-        promiseNotes
-      );
-
-      setClient((prev) => ({
-        ...prev,
-        paymentPromise: updatedPromise,
-        communicationLogs: [...(prev.communicationLogs || []), newLog],
-      }));
-
+      await savePaymentPromise(client.id, promiseDate, promiseAmount, promiseNotes);
       setPromiseDate("");
       setPromiseAmount("");
       setPromiseNotes("");
       setIsEditing(false);
     } catch (e) {
       console.error(e);
-      alert(e.message || "Failed to save promise");
+      setError(e.message || "Failed to save promise");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
   const onDelete = async () => {
     if (!client?.id) return;
     if (!window.confirm("Delete this payment promise?")) return;
-    const clientRef = doc(db, "clients", client.id);
-    await updateDoc(clientRef, { paymentPromise: null });
-    setClient((prev) => ({ ...prev, paymentPromise: null }));
+    try {
+      await removePaymentPromise(client.id);
+    } catch (e) {
+      setError(e.message || "Could not remove the promise");
+    }
   };
 
   const startEdit = () => {
@@ -352,6 +370,8 @@ export default function PaymentPromise({ client, setClient }) {
               size="small"
             />
 
+            {error && <Alert severity="error">{error}</Alert>}
+
             <Stack
               direction="row"
               spacing={1}
@@ -377,6 +397,7 @@ export default function PaymentPromise({ client, setClient }) {
                 variant="contained"
                 startIcon={<SaveIcon fontSize="small" />}
                 onClick={onSave}
+                disabled={saving}
                 sx={{
                   textTransform: "none",
                   fontWeight: 700,
@@ -384,7 +405,7 @@ export default function PaymentPromise({ client, setClient }) {
                   "&:hover": { bgcolor: "#12867D" },
                 }}
               >
-                {isEditing ? "Save Changes" : "Save Promise"}
+                {saving ? "Saving…" : isEditing ? "Save Changes" : "Save Promise"}
               </Button>
             </Stack>
           </Stack>

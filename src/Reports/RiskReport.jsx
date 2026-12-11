@@ -15,10 +15,10 @@ import { useInsights } from "../data/BookProvider";
 import { money, monthLabel } from "../billing/portfolio";
 import { HEALTH } from "../billing/insights";
 import { StatCard, Tiles } from "../ui/kit";
+import { csvCell } from "../utils/csv";
 
 function csv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const url = URL.createObjectURL(new Blob([[header, ...rows].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+  const url = URL.createObjectURL(new Blob([[header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

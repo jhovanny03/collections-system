@@ -41,7 +41,9 @@ You get the month's firm-level totals as JSON. Field guide:
 - month: the month of the report; asOfDay/daysInMonth: how far into the month the figures are
   (if asOfDay < daysInMonth the month is still in progress: compare to-date figures fairly).
 - outstanding: money due by today and not paid (all clients). pastDue: clients who were up to
-  date and missed this month's installment. planEnded: plans that ended with a balance.
+  date and missed this month's installment. pastDue.notDueYet true means it is
+  before the 15th: this month is not due yet, so do not call anyone past due this month.
+  planEnded: plans that ended with a balance.
 - thisMonth.expected / collectedOnPlan / collectionRate: what clients who were current owed this
   month and what came in. months[]: the last 12 months (due, collected, rate), oldest first.
 - plan: plan money received this month, split toward this month, older months and paid ahead;

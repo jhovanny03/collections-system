@@ -117,7 +117,7 @@ function ClientDashboard() {
             <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
               <Typography variant="h4">{name}</Typography>
               {/* Pause / Skip months / Close, right next to the name */}
-              {editor && <ClientActions client={client} setClient={setClient} compact />}
+              {editor && <ClientActions client={client} billing={billing} setClient={setClient} compact />}
               {editor && <CertificationControl client={client} setClient={setClient} />}
             </Stack>
             {client.caseTitle && (

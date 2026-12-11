@@ -34,6 +34,22 @@ function extras(c) {
   };
 }
 
+/**
+ * The MyCase figure to compare a client's whole balance against: for a client on several
+ * cases the open balances of ALL its cases added up (the main case alone would flag every
+ * multi-case client). null when any case doc (or its balance) is missing: no comparison.
+ */
+function mycaseDocFor(c, cases) {
+  const { caseIdsOf } = require("./shared/billing/mycaseOverlay");
+  const ids = caseIdsOf(c);
+  if (!ids.length) return undefined;
+  const docs = ids.map((id) => cases.get(String(id)));
+  if (docs.some((d) => !d || d.openBalance == null)) return docs.length === 1 ? docs[0] : null;
+  if (docs.length === 1) return docs[0];
+  const cents = docs.reduce((sum, d) => sum + Math.round(Number(d.openBalance || 0) * 100), 0);
+  return { ...docs[0], openBalance: cents / 100 };
+}
+
 /** Everything the snapshot holds, computed from client documents (pure, for tests). */
 function computeSnapshot(clientDocs, now = new Date(), { listMonths = new Map(), calls = [], cases = new Map(), moneyBack = new Map(), aiTags = new Map() } = {}) {
   const { clientRows, summarize, allPayments, collectionRateByMonth, collectionsByMonth, planMoneyByDay } = require("./shared/billing/book");
@@ -60,7 +76,7 @@ function computeSnapshot(clientDocs, now = new Date(), { listMonths = new Map(),
       if (missing.length) r.servicesMissingPlan = missing;
       // "Doesn't match MyCase": balance here vs the case's open balance in MyCase.
       if (!c.mycaseExcluded) {
-        const mm = mycaseMismatch(c, r, cases.get(String(caseOf(c) || "")));
+        const mm = mycaseMismatch(c, r, mycaseDocFor(c, cases));
         if (mm) r.mycaseCheck = mm;
       }
     } catch (e) {
@@ -280,4 +296,4 @@ async function refreshPortfolio(db, { now = new Date(), by = "system" } = {}) {
   return { clients: docs.length, batches: batches.length, ms: Date.now() - t0 };
 }
 
-module.exports = { computeSnapshot, batchRows, refreshPortfolio };
+module.exports = { computeSnapshot, batchRows, refreshPortfolio, mycaseDocFor };

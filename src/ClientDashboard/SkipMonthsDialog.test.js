@@ -36,6 +36,7 @@ test("shows 2025 months, previews the effect and saves who/why", async () => {
   expect(screen.getByText(/Luis skipped June 2025 · Hardship/)).toBeInTheDocument();
 
   // April 2025 is missed; skip it.
+  // eslint-disable-next-line testing-library/no-node-access -- the month tile is a role=button Box; its label is the text inside
   const april = screen.getAllByText("Apr")[0].closest("[role=button]");
   expect(within(april).getByText("Missed")).toBeInTheDocument();
   fireEvent.click(april);
@@ -63,4 +64,24 @@ test("shows 2025 months, previews the effect and saves who/why", async () => {
   expect(data.skipNotes["2025-04"]).toMatchObject({ reason: "Attorney approved", note: "approved on the call", by: "Ana Billing" });
   expect(data.skipHistory.arrayUnion[0]).toMatchObject({ action: "skip", months: ["2025-04"], by: "Ana Billing" });
   expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ skipMonths: ["2025-04", "2025-06"] }));
+}, 30000);
+
+test("a new client snapshot keeps what is being typed; changed saved months reset it", async () => {
+  const noop = () => {};
+  const { rerender } = render(<SkipMonthsDialog open client={client} onClose={noop} onSaved={noop} />);
+  // eslint-disable-next-line testing-library/no-node-access -- the month tile is a role=button Box; its label is the text inside
+  const april = () => screen.getAllByText("Apr")[0].closest("[role=button]");
+  fireEvent.click(april());
+  fireEvent.change(screen.getByLabelText(/Note/), { target: { value: "half typed" } });
+  expect(within(april()).getByText("Skip (new)")).toBeInTheDocument();
+
+  // Same saved months, new object (a sync or a teammate's note): nothing is reset.
+  rerender(<SkipMonthsDialog open client={{ ...client, communicationLogs: [{ message: "hi" }] }} onClose={noop} onSaved={noop} />);
+  expect(within(april()).getByText("Skip (new)")).toBeInTheDocument();
+  expect(screen.getByLabelText(/Note/)).toHaveValue("half typed");
+
+  // The saved months really changed: back to what is saved.
+  rerender(<SkipMonthsDialog open client={{ ...client, skipMonths: ["2025-06", "2025-07"] }} onClose={noop} onSaved={noop} />);
+  await waitFor(() => expect(within(april()).queryByText("Skip (new)")).not.toBeInTheDocument());
+  expect(screen.queryByLabelText(/Note/)).not.toBeInTheDocument();
 }, 30000);

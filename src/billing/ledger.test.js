@@ -126,3 +126,45 @@ describe("Pay in full with time to pay the rest", () => {
     expect(clientPosition(c, new Date(2026, 4, 2)).owedNow).toBe(0); // never a monthly installment
   });
 });
+
+describe("cents left over at the end of a plan", () => {
+  const { planLedger } = require("./ledger");
+  // $1,000 at $333.33 a month from Jan 2026: Jan, Feb 333.33 and Mar 333.34 (no $0.01 April).
+  const c = { status: "active", invoiceTotal: 1000, initialPaymentAmount: 0, firstInstallmentDate: "2026-01-15", installmentAmount: 333.33 };
+  const jun20 = new Date(2026, 5, 20, 12);
+  test("a remainder under $1 goes on the last installment", () => {
+    const { months } = planLedger({ ...c, payments: [] }, jun20);
+    expect(months.map((m) => m.ym)).toEqual(["2026-01", "2026-02", "2026-03"]);
+    expect(months[2].amount).toBeCloseTo(333.34, 2);
+  });
+  test("paid 3 x $333.33: nothing owed, not behind, plan not 'ended owing'", () => {
+    const p = clientPosition({ ...c, payments: ["01", "02", "03"].map((m) => pay(`2026-${m}-15`, 333.33)) }, jun20);
+    expect(p.owedNow).toBe(0);
+    expect(p.monthsBehind).toBe(0);
+    expect(p.planEnded).toBe(false);
+    expect(p.balance).toBe(0);
+  });
+  test("paid the full $1,000: nothing owed", () => {
+    const p = clientPosition({ ...c, payments: [pay("2026-01-15", 333.33), pay("2026-02-15", 333.33), pay("2026-03-15", 333.34)] }, jun20);
+    expect(p).toMatchObject({ owedNow: 0, monthsBehind: 0, balance: 0, planEnded: false });
+  });
+  test("paid 2 x $333.33: owes the last installment, $333.34", () => {
+    const p = clientPosition({ ...c, payments: [pay("2026-01-15", 333.33), pay("2026-02-15", 333.33)] }, jun20);
+    expect(p.owedNow).toBeCloseTo(333.34, 2);
+    expect(p.monthsBehind).toBe(1);
+    expect(p.balance).toBeCloseTo(333.34, 2);
+  });
+});
+
+describe("plan projection before the 15th", () => {
+  const { planProjection } = require("./ledger");
+  test("this month's installment is still to come until its 15th", () => {
+    // $1,500 at $500 from Oct 2026: last installment Dec 15. Oct and Nov paid.
+    const c = { ...base, invoiceTotal: 2500, firstInstallmentDate: "2026-10-15", installmentSchedule: [{ amount: 500, start: "2026-10-01", end: "2046-10-01" }], payments: [pay("2026-10-15", 500), pay("2026-11-15", 500)] };
+    const dec10 = planProjection(c, new Date(2026, 11, 10, 12));
+    expect(dec10).toMatchObject({ endYm: "2026-12", monthsLeft: 1, scheduledLeft: 500 });
+    expect(dec10.future["2026-12"]).toBe(500);
+    // On the 15th it is due: no longer in the future.
+    expect(planProjection(c, new Date(2026, 11, 15, 12)).monthsLeft).toBe(0);
+  });
+});

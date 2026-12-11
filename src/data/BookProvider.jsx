@@ -43,16 +43,39 @@ export function BookProvider({ children }) {
   useEffect(() => {
     if (!generatedAt) return undefined;
     let alive = true;
-    getDocs(collection(db, "portfolioRows"))
-      .then((s) => {
+    let timer = null;
+    const expected = meta.batches;
+    // The server rewrites the batches one by one, summary last. A read in the middle can mix
+    // two generations, so keep only batches stamped with this summary's generatedAt, and
+    // read again once, shortly after, when some are missing or from another generation.
+    const read = async () => {
+      const s = await getDocs(collection(db, "portfolioRows"));
+      const all = s.docs.map((d) => d.data()).sort((a, b) => a.i - b.i);
+      const stamped = all.some((b) => b.generatedAt);
+      const mine = stamped ? all.filter((b) => b.generatedAt === generatedAt) : all;
+      return { all, mine, whole: mine.length === all.length && (expected == null || mine.length === expected) };
+    };
+    const show = (batches) => setRows(batches.flatMap((b) => b.rows).map(hydrateRow));
+    read()
+      .then(async (first) => {
         if (!alive) return;
-        const batches = s.docs.map((d) => d.data()).sort((a, b) => a.i - b.i);
-        setRows(batches.flatMap((b) => b.rows).map(hydrateRow));
+        if (first.whole) return show(first.mine);
+        await new Promise((resolve) => { timer = setTimeout(resolve, 1500); });
+        if (!alive) return;
+        const second = await read();
+        if (!alive) return;
+        if (second.whole) return show(second.mine);
+        // Still mixed: a newer summary is on its way and will run this again. Keep what is
+        // on screen; if nothing is, show what there is rather than a page that never opens.
+        console.warn("Prepared figures are being rewritten; using what is stored.");
+        setRows((prev) => prev || second.all.flatMap((b) => b.rows).map(hydrateRow));
       })
       .catch((e) => console.error("Could not read the prepared figures:", e));
     return () => {
       alive = false;
+      clearTimeout(timer);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new generation of figures should re-read the rows
   }, [generatedAt]);
 
   const refresh = useCallback(async () => {

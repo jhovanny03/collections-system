@@ -25,6 +25,7 @@ import { useAuth } from "../auth/useAuth";
 import { getActor } from "../auth/actor";
 import { useBook } from "../data/BookProvider";
 import { money } from "../billing/portfolio";
+import { parseDate, todayYMD } from "../utils/dates";
 import { withMyCasePayments, caseIdOf } from "../billing/mycaseOverlay";
 import {
   REASONS, PACKET_CHOICES, STEP_LABELS, CONTACT_WAYS, SEND_WAYS, PACKET_WAYS, REFUND_WAYS, BOARD, LETTER_TEMPLATES,
@@ -37,9 +38,10 @@ import { displayPhone } from "../billing/contact";
 import { PageHeader, Empty } from "../ui/kit";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
-const todayYmd = () => new Date().toISOString().slice(0, 10);
+const todayYmd = () => todayYMD();
+// parseDate reads "YYYY-MM-DD" as a local date (new Date() would show the day before in New York).
 const shortDate = (v) => {
-  const d = v?.toDate ? v.toDate() : v ? new Date(v) : null;
+  const d = parseDate(v);
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
 };
 const stamp = () => ({ at: todayYmd(), by: getActor().name });

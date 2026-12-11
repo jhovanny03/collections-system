@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import { planLedger, unpaidInitial, isWaitingCertification } from "../billing/ledger";
 import { planViews, sortedPlans } from "../billing/plans";
+import { parseDate, todayYMD } from "../utils/dates";
 import { stretches } from "../billing/amountChange";
 import { Section } from "../ui/kit";
 
@@ -115,7 +116,7 @@ export default function ProfileOverview({ client, today = new Date() }) {
   const initialOwed = unpaidInitial(client, today);
   const notes = [];
   if (status === "closed") notes.push(["info", "This client is closed: nothing is counted as owed."]);
-  if (status === "paused") notes.push(["warning", `Paused${client.pauseStartedAt ? ` since ${String(client.pauseStartedAt).slice(0, 10)}` : ""}: no installments are added while paused.`]);
+  if (status === "paused") notes.push(["warning", `Paused${parseDate(client.pauseStartedAt) ? ` since ${todayYMD(parseDate(client.pauseStartedAt))}` : ""}: no installments are added while paused.`]);
   if (isWaitingCertification(client)) notes.push(["info", "Waiting for the U visa certification: the monthly plan starts once it is recorded."]);
   if (client.awaitingPlan) notes.push(["info", "Waiting for a plan: set it up on Case Setup."]);
   if (client.payInFull) notes.push(["success", client.payInFullDue ? `Pay in full: the rest is due by ${client.payInFullDue}.` : "Pay in full: no monthly plan."]);

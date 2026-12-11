@@ -83,7 +83,15 @@ test("viewers cannot change clients, payments or follow-ups", async () => {
 });
 test("viewers edit their own name, phone and photo (Onboarding, Profile)", async () => {
   await assertSucceeds(setDoc(doc(viewer(), "users", "viewer"), { name: "V", phone: "1", onboardingCompleted: true }, { merge: true }));
-  await assertSucceeds(updateDoc(doc(viewer(), "users", "viewer"), { name: "V2", profileImageURL: "x" }));
+  await assertSucceeds(updateDoc(doc(viewer(), "users", "viewer"), { name: "V2", profileImageURL: "https://firebasestorage.googleapis.com/v0/b/collectionsapp-7d351.appspot.com/o/profile-images%2Fviewer?alt=media&token=t" }));
+  await assertSucceeds(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "https://lh3.googleusercontent.com/a/abc=s96-c" }));
+  await assertSucceeds(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "" }));
+});
+test("a profile photo must come from the app's Storage or Google", async () => {
+  await assertFails(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "x" }));
+  await assertFails(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "https://evil.example/p.png" }));
+  await assertFails(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "javascript:alert(1)" }));
+  await assertFails(updateDoc(doc(viewer(), "users", "viewer"), { profileImageURL: "https://firebasestorage.googleapis.com.evil.example/x" }));
 });
 test("nobody raises their own role or re-enables themselves", async () => {
   await assertFails(updateDoc(doc(viewer(), "users", "viewer"), { role: "admin" }));
@@ -104,6 +112,12 @@ test("first sign-in creates your own profile as a Viewer only", async () => {
   await assertFails(setDoc(doc(db, "users", "someoneelse"), { email: "newbie@rahmanlawpllc.com", role: "basic" }));
   await assertSucceeds(setDoc(doc(db, "users", "newbie"), { email: "newbie@rahmanlawpllc.com", role: "basic", firstName: "", lastName: "" }));
 });
+test("first sign-in stores your own sign-in email, not someone else's", async () => {
+  const db = as("newbie", "newbie@rahmanlawpllc.com");
+  await assertFails(setDoc(doc(db, "users", "newbie"), { email: OWNER, role: "basic" }));
+  await assertFails(setDoc(doc(db, "users", "newbie"), { email: "admin@rahmanlawpllc.com", role: "basic" }));
+  await assertSucceeds(setDoc(doc(db, "users", "newbie"), { role: "basic" }));
+});
 test("the owner's first sign-in creates a master profile", async () => {
   await env.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), "users", "owner")));
   await assertSucceeds(setDoc(doc(owner(), "users", "owner"), { email: OWNER, role: "master" }));
@@ -115,14 +129,68 @@ test("an old profile with no role gets Viewer, not more", async () => {
 });
 
 /* ------------------------------- billing team ------------------------------ */
-test("billing and leads write clients, payments, promises and follow-ups", async () => {
+test("billing and leads write clients, promises and follow-ups", async () => {
   for (const db of [billing(), lead()]) {
     await assertSucceeds(updateDoc(doc(db, "clients", "c1"), { communicationLogs: arrayUnion({ message: "Called" }) }));
-    await assertSucceeds(setDoc(doc(db, "payments", "p1"), { amount: 500 }));
     await assertSucceeds(setDoc(doc(db, "paymentPromises", "pp1"), { amount: 500 }));
     await assertSucceeds(updateDoc(doc(db, "followUpsCohorts", "2026-11", "items", "i1"), { status: "Promise" }));
     await assertSucceeds(setDoc(doc(db, "clients", "new1"), { firstName: "New" }));
   }
+});
+
+// Collections only the Cloud Functions write (Admin SDK): read-only for every role.
+const SERVER_ONLY = ["mycaseCases", "mycaseInvoices", "mycasePayments", "mycaseClients", "mycasePaymentReview", "mycaseHandled", "mycaseLinkIssues", "payments", "paymentAllocations", "portfolio", "portfolioRows", "portfolioHealth", "integrations", "ringcentralCalls", "agingSnapshots", "briefingNotes", "closeChecks"];
+const seedServerOnly = () => env.withSecurityRulesDisabled(async (ctx) => {
+  for (const c of SERVER_ONLY) await setDoc(doc(ctx.firestore(), c, "x1"), { needsTagging: true, status: "open" });
+});
+test("billing and leads cannot write the collections only the server writes", async () => {
+  await seedServerOnly();
+  for (const db of [billing(), lead(), admin()]) {
+    for (const c of SERVER_ONLY) {
+      await assertFails(setDoc(doc(db, c, "new1"), { amount: 500 }));
+      await assertFails(updateDoc(doc(db, c, "x1"), { needsTagging: false }));
+      await assertFails(deleteDoc(doc(db, c, "x1")));
+    }
+  }
+});
+test("an editor cannot write mycaseHandled, integrations, mycasePaymentReview or portfolio", async () => {
+  await seedServerOnly();
+  const db = billing();
+  await assertFails(setDoc(doc(db, "mycaseHandled", "p_123"), { handled: true }));
+  await assertFails(setDoc(doc(db, "integrations", "mycasePayments"), { lastSyncAt: "2026-12-10" }));
+  await assertFails(updateDoc(doc(db, "mycasePaymentReview", "x1"), { status: "dismissed" }));
+  await assertFails(setDoc(doc(db, "portfolio", "summary"), { total: 0 }));
+  await assertFails(updateDoc(doc(db, "mycaseCases", "x1"), { needsTagging: true }));
+  await assertFails(setDoc(doc(db, "payments", "p1"), { amount: 500 }));
+});
+test("everyone in the firm still reads the server-written collections", async () => {
+  await seedServerOnly();
+  for (const c of SERVER_ONLY) await assertSucceeds(getDoc(doc(viewer(), c, "x1")));
+});
+
+/* ----------------------------- removed people ------------------------------ */
+const blockEmail = (email) => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "blockedEmails", email), { at: "2026-12-10", by: OWNER }));
+test("a removed person who signs in again (new uid) reads and writes nothing", async () => {
+  await blockEmail("removed@rahmanlawpllc.com");
+  const db = as("newuid", "removed@rahmanlawpllc.com");
+  await assertFails(setDoc(doc(db, "users", "newuid"), { email: "removed@rahmanlawpllc.com", role: "basic" }));
+  await assertFails(getDoc(doc(db, "clients", "c1")));
+  await assertFails(getDoc(doc(db, "users", "viewer")));
+});
+test("a removed person whose profile is still there is shut out too", async () => {
+  await blockEmail("billing@rahmanlawpllc.com");
+  await assertFails(getDoc(doc(billing(), "clients", "c1")));
+  await assertFails(updateDoc(doc(billing(), "clients", "c1"), { firstName: "X" }));
+  await assertSucceeds(getDoc(doc(viewer(), "clients", "c1")));
+});
+test("the removed list: admins read it, nobody writes it from the app", async () => {
+  await blockEmail("removed@rahmanlawpllc.com");
+  await assertSucceeds(getDoc(doc(admin(), "blockedEmails", "removed@rahmanlawpllc.com")));
+  await assertFails(getDoc(doc(billing(), "blockedEmails", "removed@rahmanlawpllc.com")));
+  await assertFails(getDoc(doc(viewer(), "blockedEmails", "removed@rahmanlawpllc.com")));
+  await assertFails(setDoc(doc(admin(), "blockedEmails", "x@rahmanlawpllc.com"), { at: "x" }));
+  await assertFails(deleteDoc(doc(admin(), "blockedEmails", "removed@rahmanlawpllc.com")));
+  await assertFails(deleteDoc(doc(owner(), "blockedEmails", "removed@rahmanlawpllc.com")));
 });
 
 /* ---------------------------------- tasks ---------------------------------- */

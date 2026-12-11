@@ -23,6 +23,7 @@ import { FONT_HEADING } from "../theme/brand";
 import { PageHeader, Empty } from "../ui/kit";
 import { Ring, grow } from "../Dashboard/homeCharts";
 import { updateClientCommunication } from "../ClientFollowUps/followUps.service";
+import { csvCell } from "../utils/csv";
 
 const MYCASE_CASE = "https://rahmanlawpllc.mycase.com/court_cases/";
 const SOURCES = {
@@ -123,10 +124,9 @@ export default function FailedPayments() {
   }
 
   function downloadCsv() {
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const head = ["Client", "In Collections", "Tries", "First try", "Last try", "Failed amount", "How (guess)", "Method", "Paid later", "Paid on", "Owes now", "Last contact", "MyCase case"];
     const lines = m.clients.map((c) => [c.name, c.inApp ? "yes" : "no", c.tries.length, c.first, c.last, c.failedAmt, SOURCES[c.lastSrc].label, c.method, c.paid ? c.paid.a : "", c.paid ? c.paid.d : "", c.owes ?? "", c.contact ? `${c.contact.outcome} (${c.contact.by})` : "", MYCASE_CASE + c.caseId]);
-    const url = URL.createObjectURL(new Blob([[head, ...lines].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([[head, ...lines].map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `failed-payments-${ym}.csv`;

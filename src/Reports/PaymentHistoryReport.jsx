@@ -32,30 +32,28 @@ import {
   Timestamp,
 } from "firebase/firestore";
 import db from "../firebase";
-import { asDate, formatDate } from "../utils/dates";
+import { asDate, formatDate, todayYMD } from "../utils/dates";
 import { callsByClient, creditFor, CREDIT_DAYS } from "../billing/callCredit";
 import { useBook } from "../data/BookProvider";
 import { isReceived } from "../billing/mycaseOverlay";
+import { csvCell } from "../utils/csv";
 
 // ---------- helpers ----------
 const toMoney = (n) =>
   `$${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}`;
 
-const yyyyMmDd = (d) => d.toISOString().slice(0, 10);
+const yyyyMmDd = (d) => todayYMD(d);
 
 const startOfDay = (yyyy_mm_dd) => asDate(`${yyyy_mm_dd}T00:00:00`);
 const endOfDay = (yyyy_mm_dd) => asDate(`${yyyy_mm_dd}T23:59:59.999`);
 
-const addDays = (d, days) => new Date(d.getTime() + days * 24 * 60 * 60 * 1000);
-
-// --- CSV helpers ---
-const toCsvValue = (v) => {
-  if (v === null || v === undefined) return "";
-  const s = String(v);
-  if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
-  return s;
+const addDays = (d, days) => {
+  const r = new Date(d);
+  r.setDate(r.getDate() + days);
+  return r;
 };
 
+// --- CSV helpers ---
 const downloadCsv = (filename, csvString) => {
   const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -117,6 +115,7 @@ export default function PaymentHistoryReport() {
     return out;
   };
   const [err, setErr] = useState("");
+  const [truncated, setTruncated] = useState(false);
 
   // Digest
   const [digest, setDigest] = useState({
@@ -251,6 +250,7 @@ export default function PaymentHistoryReport() {
         const qy = buildPaymentsQuery(startDate, endDate);
 
         const snap = await getDocs(qy);
+        if (mounted) setTruncated(snap.size >= 5000);
         const data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         const extra = await myCaseExtra(startDate, endDate, new Set(data.map((x) => x.id)));
 
@@ -345,7 +345,7 @@ export default function PaymentHistoryReport() {
     ];
 
     const lines = [
-      headers.map(toCsvValue).join(","),
+      headers.map(csvCell).join(","),
       ...filteredRows.map((r) => {
         const paymentDate = formatDate(r.paymentDate, undefined, "");
 
@@ -364,7 +364,7 @@ export default function PaymentHistoryReport() {
           credit.get(r.id)?.by || "",
           r.id || "",
         ]
-          .map(toCsvValue)
+          .map(csvCell)
           .join(",");
       }),
     ];
@@ -579,6 +579,12 @@ export default function PaymentHistoryReport() {
       {loading && (
         <Typography sx={{ p: 2 }} color="text.secondary">
           Loading payments…
+        </Typography>
+      )}
+
+      {truncated && !loading && !err && (
+        <Typography sx={{ p: 2 }} color="error">
+          Showing the first 5,000 payments: narrow the dates.
         </Typography>
       )}
 

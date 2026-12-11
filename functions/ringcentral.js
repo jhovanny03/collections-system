@@ -152,6 +152,9 @@ async function getToken({ clientId, clientSecret, jwt, fetchImpl = fetch }) {
 // The app may be shared with another integration, so a rate-limit answer waits and retries.
 async function fetchCallLog({ token, dateFrom, dateTo = null, fetchImpl = fetch, perPage = 1000, maxPages = 20, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const out = [];
+  // Set when maxPages ended the loop while RingCentral still had a next page: the caller
+  // must not treat the window as fully read.
+  out.truncated = false;
   for (let page = 1; page <= maxPages; page++) {
     // Detailed: inbound calls name the person who took them only on the call legs.
     const q = new URLSearchParams({ type: "Voice", view: "Detailed", dateFrom, perPage: String(perPage), page: String(page) });
@@ -168,6 +171,7 @@ async function fetchCallLog({ token, dateFrom, dateTo = null, fetchImpl = fetch,
     const body = await res.json();
     out.push(...(body.records || []));
     if (!body.navigation || !body.navigation.nextPage) break;
+    if (page === maxPages) out.truncated = true;
   }
   return out;
 }
@@ -206,28 +210,36 @@ async function importCalls(db, { token, since, now = new Date(), fetchImpl = fet
     const ids = byPhone.get(call.phone) || [];
     const ref = db.collection("ringcentralCalls").doc(call.id);
     const existing = await ref.get();
-    // One person, several cases (or relatives sharing a phone): the call counts for each record.
-    await ref.set({ ...call, clientIds: ids, importedAt: existing.exists ? existing.data().importedAt : now.toISOString() }, { merge: true });
-    if (!ids.length) {
+    const importedAt = existing.exists ? existing.data().importedAt : now.toISOString();
+    if (ids.length) {
+      matched++;
+      // Deterministic (everything comes from the call record), so arrayUnion is idempotent.
+      const entry = { message: logLine(call), timestamp: call.at, user: call.by, source: "ringcentral", callId: call.id };
+      if (!existing.exists || logLine(existing.data()) === entry.message) {
+        // The log line always goes in first and the call doc last: a crash in between is
+        // repaired by the next run (the doc is missing, so the whole call is redone) instead
+        // of losing the line. Already there: arrayUnion changes nothing.
+        for (const id of ids) {
+          await db.doc(`clients/${id}`).update({ communicationLogs: FieldValue.arrayUnion(entry) });
+        }
+      } else {
+        // The call was read differently than last time: rewrite only our own line for it.
+        for (const id of ids) {
+          const cref = db.doc(`clients/${id}`);
+          const logs = ((await cref.get()).data() || {}).communicationLogs || [];
+          if (!logs.some((l) => l && l.callId === call.id)) {
+            await cref.update({ communicationLogs: FieldValue.arrayUnion(entry) });
+            continue;
+          }
+          await cref.update({ communicationLogs: logs.map((l) => (l && l.callId === call.id ? entry : l)) });
+        }
+      }
+      ids.forEach((id) => touched.add(id));
+    } else {
       unmatched++;
-      continue;
     }
-    matched++;
-    const entry = { message: logLine(call), timestamp: call.at, user: call.by, source: "ringcentral", callId: call.id };
-    if (!existing.exists) {
-      for (const id of ids) {
-        await db.doc(`clients/${id}`).update({ communicationLogs: FieldValue.arrayUnion(entry) });
-      }
-    } else if (logLine(existing.data()) !== entry.message) {
-      // The call was read differently than last time: rewrite only our own line for it.
-      for (const id of ids) {
-        const cref = db.doc(`clients/${id}`);
-        const logs = ((await cref.get()).data() || {}).communicationLogs || [];
-        if (!logs.some((l) => l && l.callId === call.id)) continue;
-        await cref.update({ communicationLogs: logs.map((l) => (l && l.callId === call.id ? entry : l)) });
-      }
-    }
-    ids.forEach((id) => touched.add(id));
+    // One person, several cases (or relatives sharing a phone): the call counts for each record.
+    await ref.set({ ...call, clientIds: ids, importedAt }, { merge: true });
   }
 
   // Refresh the summary on every client that had a call in this window, and their item on
@@ -250,8 +262,15 @@ async function importCalls(db, { token, since, now = new Date(), fetchImpl = fet
       followUps++;
     }
   }
-  await posRef.set({ lastTo: now.toISOString(), lastRunAt: now.toISOString(), lastRead: records.length }, { merge: true });
-  return { read: records.length, billing: calls.length, matched, unmatched, clientsUpdated: touched.size, followUps };
+  if (records.truncated) {
+    // More pages existed than maxPages: calls were left unread. Keep the position so the
+    // next run starts from the same place instead of skipping them for good.
+    console.warn(`RingCentral call log truncated at ${records.length} records: position NOT advanced (lastTo kept).`);
+    await posRef.set({ lastRunAt: now.toISOString(), lastRead: records.length, truncated: true }, { merge: true });
+  } else {
+    await posRef.set({ lastTo: now.toISOString(), lastRunAt: now.toISOString(), lastRead: records.length, truncated: false }, { merge: true });
+  }
+  return { read: records.length, billing: calls.length, matched, unmatched, clientsUpdated: touched.size, followUps, truncated: !!records.truncated };
 }
 
 /**

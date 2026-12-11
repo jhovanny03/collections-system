@@ -11,12 +11,13 @@ import { useBook } from "../data/BookProvider";
 import { money, pct } from "../billing/portfolio";
 import { chartColors } from "../theme/brand";
 import { StatCard, Section, Tiles } from "../ui/kit";
+import { csvCell } from "../utils/csv";
 
 const k = (v) => (Math.abs(v) >= 1000 ? `$${Math.round(v / 1000)}k` : `$${Math.round(v)}`);
 
 function downloadCsv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = [header.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  // csvCell: names come from MyCase, so formula-like cells are neutralised (src/utils/csv.js).
+  const csv = [header.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;
@@ -31,6 +32,8 @@ export default function ReportsOverview() {
   // Prepared figures: rows, totals, and the 12-month series (src/data/BookProvider.jsx).
   const { rows, summary: s, byMonth, months: rateAll, ready } = useBook();
   const loading = !ready;
+  // Before the 15th this month's installments are not due (older saved figures: today's date).
+  const notDueYet = s.pastDue.notDueYet != null ? !!s.pastDue.notDueYet : new Date().getDate() < 15;
   const [rateMonths, setRateMonths] = useState(6);
 
   const months = byMonth;
@@ -80,7 +83,11 @@ export default function ReportsOverview() {
 
       <Tiles min={200} sx={{ mb: 3 }}>
         <StatCard label="Outstanding" value={money(s.outstanding)} sub={`${s.outstandingClients.toLocaleString()} clients · due by today, not paid`} help="Every installment the plans say should have been paid by today and has not been, all plans." />
-        <StatCard label="Past due this month" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients.toLocaleString()} clients who were current missed this month's installment`} tone="bad" />
+        {notDueYet ? (
+          <StatCard label="Past due this month" value="Due the 15th" sub="This month's installments are not due until the 15th" />
+        ) : (
+          <StatCard label="Past due this month" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients.toLocaleString()} clients who were current missed this month's installment`} tone="bad" />
+        )}
         <StatCard label="Left to collect on plans" value={money(s.leftOnPlans)} sub={`${s.clients.inPlan.toLocaleString()} clients still paying`} help="Everything still to be collected on all plans, including installments not due yet." />
         <StatCard label="Plan ended, still owes" value={money(planEnded.reduce((t, r) => t + r.amountDue, 0))} sub={`${planEnded.length} clients · included in Outstanding`} tone="danger" help="Every month of their plan has passed and they still owe. These need a special call." />
         <StatCard label="Collection rate this month" value={pct(s.month.collectionRate)} sub={`${money(s.month.collectedOnPlan)} of ${money(s.month.expected)}`} tone={s.month.collectionRate >= 0.8 ? "good" : "warn"} />
@@ -164,7 +171,7 @@ export default function ReportsOverview() {
           </TableContainer>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 2.25, pt: 1.5 }}>
             Each client is in one bucket, by their oldest unpaid month, with everything they owe: a client who pays their oldest month moves to a newer bucket at once. 0–30 days = clients who only owe {new Date().toLocaleString("en-US", { month: "long" })}
-            {Math.abs(s.buckets[0].amount - s.pastDue.amount) < 1 ? " (= Past due this month)." : `: ${money(s.pastDue.amount)} Past due this month + ${money(Math.max(0, s.buckets[0].amount - s.pastDue.amount))} other.`}
+            {notDueYet ? ": this month's installments, not due until the 15th." : Math.abs(s.buckets[0].amount - s.pastDue.amount) < 1 ? " (= Past due this month)." : `: ${money(s.pastDue.amount)} Past due this month + ${money(Math.max(0, s.buckets[0].amount - s.pastDue.amount))} other.`}
           </Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", px: 2.25, py: 1.5 }}>
             By source: {bySource.map((b) => `${b.source} ${b.pastDue}/${b.clients} past due`).join(" · ")}

@@ -1,11 +1,10 @@
 // src/pages/promises/PromisePanel.jsx
 // The selected promise: amount and date with a countdown, what was paid since it was made,
 // the client's track record on earlier promises, and what to do after the call.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Card, Chip, Stack, TextField, Tooltip, Typography } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
 import { Link as RouterLink } from "react-router-dom";
-import { doc, updateDoc } from "firebase/firestore";
 import PhoneRounded from "@mui/icons-material/PhoneRounded";
 import OpenInNewRounded from "@mui/icons-material/OpenInNewRounded";
 import TaskAltRounded from "@mui/icons-material/TaskAltRounded";
@@ -14,13 +13,12 @@ import PhoneMissedRounded from "@mui/icons-material/PhoneMissedRounded";
 import DeleteOutlineRounded from "@mui/icons-material/DeleteOutlineRounded";
 import CheckRounded from "@mui/icons-material/CheckRounded";
 import CloseRounded from "@mui/icons-material/CloseRounded";
-import db from "../../firebase";
 import { money } from "../../billing/portfolio";
 import { callLink, displayPhone } from "../../billing/contact";
 import { FONT_HEADING } from "../../theme/brand";
 import { growX } from "../../Dashboard/homeCharts";
 import { initials } from "../../Clients/ClientPanel";
-import { savePaymentPromise } from "../../ClientDashboard/PaymentPromise";
+import { savePaymentPromise, removePaymentPromise } from "../../ClientDashboard/PaymentPromise";
 import { PromiseRecordView } from "../../ClientDashboard/PromiseRecord";
 import { updateClientCommunication } from "../../ClientFollowUps/followUps.service";
 import { ymd } from "./PromiseCalendar";
@@ -33,6 +31,7 @@ const STATUS = {
   upcoming: { label: "Upcoming", color: "info" },
   missed: { label: "Missed", color: "error" },
   kept: { label: "Kept", color: "success" },
+  moved: { label: "Moved to a new date", color: "default" },
 };
 export { STATUS };
 
@@ -42,6 +41,7 @@ const shortDate = (d) => d.toLocaleDateString("en-US", { month: "short", day: "n
 function countdown(p, today) {
   const days = Math.round((p.date - today) / DAY);
   if (p.status === "kept") return { text: "Kept", color: "success" };
+  if (p.status === "moved") return { text: "Moved to a new date", color: "default" };
   if (p.status === "today") return { text: "Due today", color: "warning" };
   if (p.status === "grace") {
     const left = GRACE_DAYS + days; // days < 0
@@ -65,6 +65,7 @@ export default function PromisePanel({ p, record, promiseRec, today, editor, onS
   const [nd, setNd] = useState({ date: "", amount: "", notes: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const busy = useRef(false);
   const key = p ? `${p.id}|${p.date ? ymd(p.date) : ""}` : "";
   useEffect(() => {
     setMode(null);
@@ -82,12 +83,15 @@ export default function PromisePanel({ p, record, promiseRec, today, editor, onS
   const st = STATUS[p.status];
   const cd = countdown(p, today);
   const share = p.amount > 0 ? Math.min(1, (p.paid || 0) / p.amount) : 0;
-  const countsUntil = new Date(p.date.getTime() + GRACE_DAYS * DAY);
+  const countsUntil = new Date(p.date);
+  countsUntil.setDate(countsUntil.getDate() + GRACE_DAYS);
   const earlier = (record || []).filter((h) => !(h.date && p.date && ymd(h.date) === ymd(p.date))).slice(0, 8);
   const keptN = earlier.filter((h) => h.status === "kept").length;
   const decided = earlier.filter((h) => h.status === "kept" || h.status === "broken");
 
   const run = async (fn, msg) => {
+    if (busy.current) return;
+    busy.current = true;
     setSaving(true);
     setError("");
     try {
@@ -97,6 +101,7 @@ export default function PromisePanel({ p, record, promiseRec, today, editor, onS
     } catch (e) {
       setError(e.message || "Could not save.");
     } finally {
+      busy.current = false;
       setSaving(false);
     }
   };
@@ -106,23 +111,30 @@ export default function PromisePanel({ p, record, promiseRec, today, editor, onS
   const remove = () => {
     if (!window.confirm(`Remove ${p.name}'s promise of ${money(p.amount)} for ${shortDate(p.date)}? It stays in the promise history.`)) return;
     run(async () => {
-      await updateDoc(doc(db, "clients", p.id), { paymentPromise: null });
+      // Clears the client's promise and marks its history record "removed" (not broken).
+      await removePaymentPromise(p.id);
       await updateClientCommunication(p.id, { message: `Promise removed: ${promiseWords}.`, source: "promises" });
       onSaved(p.id, null);
     }, `Promise removed · ${p.name}`);
   };
   const saveNewDate = () => {
-    if (!nd.date || !nd.amount) {
-      setError("Enter the new date and amount.");
+    const amt = Number(nd.amount);
+    if (!nd.date || !Number.isFinite(amt) || amt <= 0) {
+      setError("Enter the new date and an amount greater than 0.");
+      return;
+    }
+    if (nd.date < ymd(today)) {
+      setError("The new date cannot be before today.");
       return;
     }
     run(async () => {
       await savePaymentPromise(p.id, nd.date, nd.amount, nd.notes);
-      onSaved(p.id, { date: nd.date, amount: Number(nd.amount), notes: nd.notes, createdAt: new Date().toISOString() });
+      onSaved(p.id, { date: nd.date, amount: amt, notes: nd.notes, createdAt: new Date().toISOString() });
     }, `New promise saved · ${p.name}`);
   };
   const openNewDate = () => {
-    const t = new Date(today.getTime() + 7 * DAY);
+    const t = new Date(today);
+    t.setDate(t.getDate() + 7);
     setNd({ date: ymd(t), amount: String(Math.max(0, p.amount - (p.paid || 0)) || p.amount), notes: "" });
     setMode("newdate");
   };
@@ -226,7 +238,7 @@ export default function PromisePanel({ p, record, promiseRec, today, editor, onS
             <Stack key={i} direction="row" alignItems="center" spacing={1.5} sx={{ py: 1, borderTop: i ? 1 : 0, borderColor: "divider" }}>
               <Typography variant="body2" color="text.secondary" sx={{ width: 90, flex: "none" }}>{shortDate(h.date)}</Typography>
               <Typography variant="body2" sx={{ flex: 1 }}><b>{money(h.amount)}</b>{h.paidAmount != null ? ` · paid ${money(h.paidAmount)}` : ""}</Typography>
-              <Chip size="small" label={h.status === "kept" ? "Kept" : h.status === "broken" ? "Broken" : "Open"} color={h.status === "kept" ? "success" : h.status === "broken" ? "error" : "default"} variant={h.status === "open" ? "outlined" : "filled"} />
+              <Chip size="small" label={h.status === "kept" ? "Kept" : h.status === "broken" ? "Broken" : h.status === "rescheduled" ? "Moved" : "Open"} color={h.status === "kept" ? "success" : h.status === "broken" ? "error" : "default"} variant={h.status === "open" ? "outlined" : "filled"} />
             </Stack>
           ))
         )}

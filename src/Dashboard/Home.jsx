@@ -128,7 +128,9 @@ export default function Home() {
 
   const monthName = monthLabel(s.month.key, "long").split(" ")[0];
   const prevMonthName = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toLocaleDateString("en-US", { month: "long" });
-  const pastThe15th = new Date().getDate() >= 15;
+  // The summary says whether this month's installments are due yet (as of its own time);
+  // older saved summaries without the flag fall back to today's date.
+  const pastThe15th = s.pastDue.notDueYet != null ? !s.pastDue.notDueYet : new Date().getDate() >= 15;
   const recent = payments.filter((p) => p.amount > 0).slice(0, 8);
   const promisesToday = counts.promisesTodayList || [];
   const waiting = useMemo(() => rows.filter((r) => r.awaitingPlan && r.status !== "closed").sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).slice(0, 8), [rows]);

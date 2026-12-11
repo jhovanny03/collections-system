@@ -9,6 +9,7 @@ import { useClients } from "../data/ClientsProvider";
 import { allocationForMonth } from "../billing/ledger";
 import { clientName, monthLabel, money, pct, ymOf, usePortfolio } from "../billing/portfolio";
 import { StatCard, Section, Tiles, Empty } from "../ui/kit";
+import { csvCell } from "../utils/csv";
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const ymd = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -21,8 +22,7 @@ const VIEWS = [
 ];
 
 function downloadCsv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = [header.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  const csv = [header.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;

@@ -24,6 +24,7 @@ import { PageHeader, Section, StatCard, Tiles, Empty } from "../ui/kit";
 import CloseCheckTab from "./dataQuality/CloseCheckTab";
 import { useAssign, useFocusRow, AssignBar, AssignCheck, AssigneeChip } from "../tasks/Assign";
 import { dqItem } from "../tasks/tasks";
+import { csvCell } from "../utils/csv";
 
 const REASONS = {
   quiet: { label: "No payment in 6+ months", tone: "error", todo: "Review for write-off, outside collections or closing the case." },
@@ -32,8 +33,7 @@ const REASONS = {
 };
 
 function downloadCsv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = [header.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  const csv = [header.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;

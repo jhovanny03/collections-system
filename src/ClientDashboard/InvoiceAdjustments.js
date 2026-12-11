@@ -1,6 +1,6 @@
 import { asDate } from "../utils/dates";
 import React, { useMemo, useState } from "react";
-import { doc, updateDoc, arrayUnion } from "firebase/firestore";
+import { doc, getDoc, updateDoc, arrayUnion, arrayRemove } from "firebase/firestore";
 import db from "../firebase";
 
 import {
@@ -45,7 +45,7 @@ const safeId = () =>
   (window.crypto?.randomUUID?.() ||
     `adj_${Date.now()}_${Math.floor(Math.random() * 1e6)}`);
 
-export default function InvoiceAdjustments({ client, setClient }) {
+export default function InvoiceAdjustments({ client }) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState(ADJUSTMENT_TYPES[0].value);
   const [amount, setAmount] = useState("");
@@ -131,12 +131,8 @@ export default function InvoiceAdjustments({ client, setClient }) {
         invoiceUpdatedAt: nowIso,
       });
 
-      setClient((prev) => ({
-        ...prev,
-        invoiceAdjustments: [...(prev.invoiceAdjustments || []), newAdj],
-        invoiceUpdatedBy: userLabel,
-        invoiceUpdatedAt: nowIso,
-      }));
+      // The client document is live (onSnapshot in ClientDashboard), so the new adjustment
+      // arrives from the listener; appending it here too would count it twice.
 
       setOpen(false);
       setToast({ open: true, type: "success", msg: "Adjustment added." });
@@ -154,14 +150,11 @@ export default function InvoiceAdjustments({ client, setClient }) {
 
     setDeletingId(adj.id);
     try {
-      const remaining = (client.invoiceAdjustments || []).filter((a) => a.id !== adj.id);
-      await updateDoc(ref, {
-        invoiceAdjustments: remaining,
-      });
-      setClient((prev) => ({
-        ...prev,
-        invoiceAdjustments: remaining,
-      }));
+      // Remove only this entry, as stored right now, so an adjustment a teammate added
+      // meanwhile is not overwritten with a stale list.
+      const fresh = await getDoc(ref);
+      const stored = ((fresh.exists() && fresh.data().invoiceAdjustments) || []).find((a) => a && a.id === adj.id);
+      if (stored) await updateDoc(ref, { invoiceAdjustments: arrayRemove(stored) });
       setToast({ open: true, type: "success", msg: "Adjustment deleted." });
     } catch (e) {
       console.error(e);

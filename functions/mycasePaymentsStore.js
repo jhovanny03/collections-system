@@ -15,6 +15,8 @@ const MIRROR = { cases: "mycaseCases", invoices: "mycaseInvoices", payments: "my
 const cursorDoc = (kind = "payments") =>
   kind === "payments" ? "integrations/mycasePayments" : `integrations/mycase_${kind}`;
 const BATCH = 400;
+// Firestore allows 500 writes per batch; commit at this many.
+const WRITE_LIMIT = 450;
 
 async function inChunks(list, size, fn) {
   for (let i = 0; i < list.length; i += size) await fn(list.slice(i, i + size));
@@ -116,13 +118,18 @@ function createFirestoreStore(db) {
       await inChunks(caseIds, BATCH, async (ids) => {
         const refs = ids.map((id) => db.collection(MIRROR.cases).doc(id));
         const snaps = await db.getAll(...refs);
-        const batch = db.batch();
-        snaps.forEach((s) => {
-          if (!s.exists) return; // invoice for a case the cases feed has not delivered yet
+        // A case adds up to 3 writes (flags, stage, plan fields); Firestore allows 500 per
+        // batch, so commit at 450 instead of trusting 400 cases to stay under it.
+        let batch = db.batch();
+        let writes = 0;
+        for (const s of snaps) {
+          if (!s.exists) continue; // invoice for a case the cases feed has not delivered yet
+          if (writes + 3 > WRITE_LIMIT) { await batch.commit(); batch = db.batch(); writes = 0; }
           const tracked = clientsByCaseId.get(s.id) || [];
           const flags = caseFlags(s.data(), invByCase.get(s.id) || [], tracked, payByCase.get(s.id) || []);
           if (flags.needsSetup) flagged++;
           batch.set(s.ref, flags, { merge: true });
+          writes++;
           // Records created from MyCase follow MyCase: case type (practice area) and, while
           // no plan is set, the flat fee as the total.
           // Stage, case type and fee follow the client's MAIN case only; another case the
@@ -135,6 +142,7 @@ function createFirestoreStore(db) {
             const st = k.status || null;
             if ((only.mycaseStage || null) !== stage || (only.mycaseCaseStatus || null) !== st) {
               batch.update(db.collection("clients").doc(only.id), { mycaseStage: stage, mycaseCaseStatus: st });
+              writes++;
             }
           }
           if (only && only.source === "mycase") {
@@ -148,10 +156,10 @@ function createFirestoreStore(db) {
               upd.invoiceTotal = Math.max(fee, Number(only.initialPaymentAmount || 0));
               upd.mycaseFlatFee = fee;
             }
-            if (Object.keys(upd).length) batch.update(db.collection("clients").doc(only.id), upd);
+            if (Object.keys(upd).length) { batch.update(db.collection("clients").doc(only.id), upd); writes++; }
           }
-        });
-        await batch.commit();
+        }
+        if (writes) await batch.commit();
       });
       return flagged;
     },
@@ -173,7 +181,11 @@ function createFirestoreStore(db) {
         const snap = await db.collection(MIRROR.cases).where("clientIds", "array-contains-any", ids).select().get();
         snap.forEach((d) => byCase.has(d.id) && wanted.add(d.id));
       });
-      const caseList = [...wanted];
+      // A client on several cases gets ONE list: the union over all its cases (not just the
+      // ones touched now), so the last case processed no longer overwrites the others.
+      const clientsById = new Map();
+      for (const id of wanted) for (const c of byCase.get(id) || []) clientsById.set(c.id, c);
+      const caseList = [...new Set([...wanted, ...[...clientsById.values()].flatMap((c) => caseIdsOf(c))])];
       const caseDocs = new Map();
       await inChunks(caseList, 300, async (ids) => {
         (await db.getAll(...ids.map((id) => db.collection(MIRROR.cases).doc(id)))).forEach((s) => s.exists && caseDocs.set(s.id, s.data()));
@@ -186,23 +198,20 @@ function createFirestoreStore(db) {
       });
       let updated = 0;
       let withPhone = 0;
-      await inChunks(caseList, BATCH, async (ids) => {
-        const batch = db.batch();
-        let writes = 0;
-        for (const caseId of ids) {
+      const changed = [];
+      for (const c of clientsById.values()) {
+        const phones = [...new Set(caseIdsOf(c).flatMap((caseId) => {
           const k = caseDocs.get(caseId);
-          if (!k) continue;
-          const phones = [...new Set((k.clientIds || []).flatMap((id) => phonesByPerson.get(String(id)) || []))];
-          for (const c of byCase.get(caseId) || []) {
-            if (phones.length) withPhone++;
-            const before = JSON.stringify(c.mycasePhones || []);
-            if (before === JSON.stringify(phones)) continue;
-            batch.update(db.collection("clients").doc(c.id), { mycasePhones: phones });
-            writes++;
-            updated++;
-          }
-        }
-        if (writes) await batch.commit();
+          return k ? (k.clientIds || []).flatMap((id) => phonesByPerson.get(String(id)) || []) : [];
+        }))];
+        if (phones.length) withPhone++;
+        if (JSON.stringify(c.mycasePhones || []) === JSON.stringify(phones)) continue;
+        changed.push({ id: c.id, phones });
+      }
+      await inChunks(changed, WRITE_LIMIT, async (chunk) => {
+        const batch = db.batch();
+        for (const { id, phones } of chunk) { batch.update(db.collection("clients").doc(id), { mycasePhones: phones }); updated++; }
+        await batch.commit();
       });
       return { clients: updated, withPhone };
     },
@@ -362,8 +371,13 @@ function createFirestoreStore(db) {
       const byCase = await store.loadClientsByCaseId();
       let created = 0;
       for (const d of snap.docs) {
-        const r = await createIntakeClient(db, d.id, byCase);
-        if (r.created) created++;
+        // One bad case must not stop the hourly run for the rest.
+        try {
+          const r = await createIntakeClient(db, d.id, byCase);
+          if (r.created) created++;
+        } catch (e) {
+          console.warn(`Auto-create failed for case ${d.id}:`, e && e.message);
+        }
       }
       return created;
     },
@@ -466,9 +480,10 @@ function createFirestoreStore(db) {
           createdAt: new Date().toISOString(),
         });
       } catch (err) {
-        if (err && (err.code === 6 || /ALREADY_EXISTS/.test(String(err.message)))) return;
+        if (err && (err.code === 6 || /ALREADY_EXISTS/.test(String(err.message)))) return false;
         throw err;
       }
+      return true;
     },
   };
   return store;
@@ -484,19 +499,32 @@ async function importCaseHistory(db, store, client, payments, caseId = client.my
     .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
   const byCase = new Map([[String(caseId), [client]]]);
   for (const p of history) {
-    const decision = classifyPayment(p.feed, byCase);
-    if (decision.action === "ignore") { result.ignored++; continue; }
-    if (decision.action === "review") { await store.addReview(p.feed, decision.reason); result.review++; continue; }
-    if (decision.action === "reverse") {
-      // History is processed in date order, so the payment being reversed is already in.
-      const r = await store.reversePayment(client, p.feed);
-      if (r === "cancelled") result.reversed = (result.reversed || 0) + 1;
-      else { await store.addReview(p.feed, "refund_or_reversal"); result.review++; }
-      continue;
+    // One failing payment must not abort the rest of the history (a retry is refused once
+    // the client exists): it goes to review as "import_failed" and the loop continues.
+    try {
+      const decision = classifyPayment(p.feed, byCase);
+      if (decision.action === "ignore") { result.ignored++; continue; }
+      if (decision.action === "review") { await store.addReview(p.feed, decision.reason); result.review++; continue; }
+      if (decision.action === "reverse") {
+        // History is processed in date order, so the payment being reversed is already in.
+        const r = await store.reversePayment(client, p.feed);
+        if (r === "cancelled") result.reversed = (result.reversed || 0) + 1;
+        else { await store.addReview(p.feed, "refund_or_reversal"); result.review++; }
+        continue;
+      }
+      const outcome = await store.importPayment(client, p.feed, { kind: decision.kind });
+      if (outcome === "imported" || outcome === "exists") result.imported++;
+      else { await store.addReview(p.feed, outcome); result.review++; }
+    } catch (e) {
+      console.warn(`Import failed for payment ${p.feed && p.feed.id}:`, e && e.message);
+      result.failed = (result.failed || 0) + 1;
+      try {
+        await store.addReview(p.feed, "import_failed");
+        result.review++;
+      } catch (e2) {
+        console.warn(`Could not queue payment ${p.feed && p.feed.id} for review:`, e2 && e2.message);
+      }
     }
-    const outcome = await store.importPayment(client, p.feed, { kind: decision.kind });
-    if (outcome === "imported" || outcome === "exists") result.imported++;
-    else { await store.addReview(p.feed, outcome); result.review++; }
   }
   return result;
 }
@@ -709,7 +737,9 @@ async function mergeClientInto(db, { targetId, sourceId, by }) {
   const tName = `${target.firstName || ""} ${target.lastName || ""}`.trim();
   const notes = [...(source.communicationLogs || []), ...(source.communicationLog || [])]
     .map((l) => ({ ...l, message: `[from ${sName}] ${l.message || l.note || ""}` }));
-  await db.collection("clients").doc(target.id).update({
+  // One batch: a crash between the two updates must not leave two active records on one case.
+  const mergeBatch = db.batch();
+  mergeBatch.update(db.collection("clients").doc(target.id), {
     ...fields,
     mergedRecords: FieldValue.arrayUnion({ clientId: source.id, name: sName, caseId, at, by: by || "Merge" }),
     communicationLogs: FieldValue.arrayUnion(...notes, {
@@ -717,13 +747,14 @@ async function mergeClientInto(db, { targetId, sourceId, by }) {
       timestamp: at, user: by || "Merge",
     }),
   });
-  await db.collection("clients").doc(source.id).update({
+  mergeBatch.update(db.collection("clients").doc(source.id), {
     status: "closed", closedAt: at, closedBy: by || "Merge", closedReason: `Merged into ${tName}`,
     mergedInto: target.id, mergedAt: at,
     mycaseExcluded: true, mycaseExcludedReason: `Merged into ${target.id}`,
     mergedPayments: source.payments || [], payments: [],
     communicationLogs: FieldValue.arrayUnion({ message: `Merged into ${tName}: its case, plans and payments are there now.`, timestamp: at, user: by || "Merge" }),
   });
+  await mergeBatch.commit();
   await db.collection(MIRROR.cases).doc(caseId).set({ trackedClientId: target.id }, { merge: true });
   const result = { clientId: target.id, caseId, ...(await importCaseHistory(db, store, { ...target, ...fields }, payments, caseId)) };
   result.reviewsSettled = await retryCaseReviews(db, caseId);
@@ -996,5 +1027,5 @@ async function dismissReviewItem(db, reviewId, byEmail) {
 
 module.exports = {
   createFirestoreStore, setupCase, addCaseToClient, mergeClientInto, createIntakeClient, markNoPlanNeeded, retryReviewItem, tagReviewItem, dismissReviewItem,
-  retagCase, writeRebuild, assertRebuildDatabase, REBUILD_DATABASE,
+  retagCase, writeRebuild, assertRebuildDatabase, REBUILD_DATABASE, importCaseHistory,
 };

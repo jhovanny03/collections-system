@@ -16,6 +16,7 @@
 // src/ClientDashboard/RecordPayment.js. Keep the two in step until they are shared.
 
 const { viewForInvoice } = require("./plans");
+const { parseDate } = require("./shared/utils/dates");
 
 const FEED_SOURCE = "mycase";
 const RECORDED_BY = "MyCase sync";
@@ -33,8 +34,9 @@ const labelFor = (d) => {
   if (!labelCache.has(key)) labelCache.set(key, `${MONTH_NAME.format(d)} ${d.getFullYear()}`);
   return labelCache.get(key);
 };
-const toDate = (raw) =>
-  raw && raw.seconds ? new Date(raw.seconds * 1000) : new Date(raw);
+// "YYYY-MM-DD" must be a LOCAL date: new Date("2026-03-01") is midnight UTC, which in
+// New York is Feb 28 and put the first installment a month early.
+const toDate = (raw) => parseDate(raw) || new Date(NaN);
 
 /** Case ID from a MyCase link, or null. Only the /court_cases/<digits> form counts. */
 function caseIdFromLink(link) {
@@ -61,7 +63,9 @@ const clientDisplayName = (c) =>
 
 const getInstallmentAmountForDate = (date, schedule, fallbackAmount) => {
   for (const s of schedule) {
-    if (date >= new Date(s.start) && date <= new Date(s.end)) return Number(s.amount);
+    const start = parseDate(s.start);
+    const end = parseDate(s.end);
+    if (start && end && date >= start && date <= end) return Number(s.amount);
   }
   return Number(fallbackAmount || 500);
 };
@@ -93,14 +97,14 @@ function buildDueMonthBuckets(client) {
 
   const schedule = (client.installmentSchedule || [])
     .slice()
-    .sort((a, b) => new Date(a.start) - new Date(b.start));
+    .sort((a, b) => (parseDate(a.start) || 0) - (parseDate(b.start) || 0));
   const skipSet = buildSkipSet(client);
 
   const buckets = [];
   const cursor = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 15);
   let expectedAccum = 0;
   let guard = 0;
-  while (expectedAccum < collectibleCap && guard < 120) {
+  while (expectedAccum < collectibleCap - 0.005 && guard < 120) {
     const monthStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
     const key = ymKey(monthStart);
     if (!skipSet.has(key)) {
@@ -109,14 +113,16 @@ function buildDueMonthBuckets(client) {
         schedule,
         client.installmentAmount
       );
-      if (expectedAccum + expected > collectibleCap) break;
+      // The last installment is whatever is left (not dropped when it is smaller).
+      const remainder = Math.min(Number(expected || 0), collectibleCap - expectedAccum);
+      if (remainder <= 0.005) break;
       buckets.push({
         dueMonthKey: key,
         dueMonthLabel: labelFor(monthStart),
-        expectedInstallmentAmount: Number(expected || 0),
-        remaining: Number(expected || 0),
+        expectedInstallmentAmount: remainder,
+        remaining: remainder,
       });
-      expectedAccum += Number(expected || 0);
+      expectedAccum += remainder;
     }
     cursor.setMonth(cursor.getMonth() + 1);
     guard++;
@@ -125,16 +131,21 @@ function buildDueMonthBuckets(client) {
 }
 
 function applyPriorPaymentsToBuckets(client, buckets) {
-  const initialPaymentDate = client.initialPaymentDate ? new Date(client.initialPaymentDate) : null;
+  const initialPaymentDate = parseDate(client.initialPaymentDate);
+  const roles = client.invoiceRoles || {};
   const prior = (client.payments || [])
     .filter((p) => {
-      const d = new Date(p.date);
-      if (isNaN(d)) return false;
+      const d = parseDate(p.date);
+      if (!d) return false;
+      // Same rule as src/billing/ledger.js installmentPayments: initial/full/other money
+      // (by kind or by its invoice's role) is never installment money, whatever its date.
+      const role = roles[p.invoiceId != null ? String(p.invoiceId) : ""];
+      if (p.kind === "initial" || role === "initial" || role === "full" || role === "other") return false;
       return !initialPaymentDate || d > initialPaymentDate;
     })
     .map((p) => ({ amount: Number(p.amount || 0), date: p.date }))
     .filter((p) => p.amount > 0)
-    .sort((a, b) => new Date(a.date) - new Date(b.date));
+    .sort((a, b) => parseDate(a.date) - parseDate(b.date));
 
   for (const p of prior) {
     let remaining = p.amount;
@@ -396,11 +407,31 @@ async function fetchFeedPage({ baseUrl, token, cursor, limit = 500, fetchImpl = 
 /* ----------------------------------- runner ----------------------------------- */
 
 /**
+ * The feed is ordered by MyCase's own updated_at, but rows reach the integration's copy
+ * late and out of order (an hourly copy, retries). A row that lands with a time before
+ * our bookmark was skipped for good: 11 invoices of 12/03-12/04/2026 and their cases
+ * never arrived until the bookmark was rewound. Each run starts this far back instead;
+ * re-read rows are overwritten with the same data (payments: see runImport).
+ */
+const REREAD_HOURS = 6;
+function rewindCursor(cursor, hours = REREAD_HOURS) {
+  if (!cursor || !cursor.after_updated_at) return cursor;
+  const at = new Date(cursor.after_updated_at);
+  if (Number.isNaN(at.getTime())) return cursor;
+  return { after_updated_at: new Date(at.getTime() - hours * 3600 * 1000).toISOString(), after_id: "0" };
+}
+
+/**
  * store interface:
  *   getCursor() -> cursor | null          saveCursor(cursor)
  *   loadClientsByCaseId() -> Map<caseId, client[]>
  *   importPayment(client, payment) -> "imported" | "exists" | "possible_duplicate"
- *   addReview(payment, reason)  (idempotent per payment id + reason)
+ *   addReview(payment, reason) -> false when the item already existed (idempotent per
+ *     payment id + reason; open, resolved or dismissed items are never re-created)
+ *
+ * The run starts 6 hours before the bookmark (late rows), so every branch must be a no-op
+ * for a row already handled: handledIds (reversal pairs), importPayment -> "exists",
+ * addReview create-only (review docs are kept with a status, never deleted).
  */
 async function runImport({ store, baseUrl, token, fetchImpl, pageLimit = 500, maxPages = 50, log = console }) {
   const stats = { pages: 0, imported: 0, alreadyImported: 0, ignored: 0, review: 0, reversed: 0 };
@@ -408,7 +439,7 @@ async function runImport({ store, baseUrl, token, fetchImpl, pageLimit = 500, ma
   const touchedCases = new Set();
   Object.defineProperty(stats, "touchedCases", { value: touchedCases, enumerable: false });
   const clientsByCaseId = await store.loadClientsByCaseId();
-  let cursor = await store.getCursor("payments");
+  let cursor = rewindCursor(await store.getCursor("payments"));
 
   for (let page = 0; page < maxPages; page++) {
     const feed = await fetchFeedPage({ baseUrl, token, cursor, limit: pageLimit, fetchImpl });
@@ -427,21 +458,20 @@ async function runImport({ store, baseUrl, token, fetchImpl, pageLimit = 500, ma
       if (decision.action === "ignore") {
         stats.ignored++;
       } else if (decision.action === "review") {
-        await store.addReview(payment, decision.reason);
-        stats.review++;
+        if ((await store.addReview(payment, decision.reason)) !== false) stats.review++;
+        else stats.ignored++; // review item already exists (re-read row)
       } else if (decision.action === "reverse") {
         // Cancel the payment this refund/void/bounce reverses; review only if none matches.
         const outcome = store.reversePayment ? await store.reversePayment(decision.client, payment) : "no_match";
         if (outcome === "cancelled") stats.reversed++;
-        else { await store.addReview(payment, "refund_or_reversal"); stats.review++; }
+        else if ((await store.addReview(payment, "refund_or_reversal")) !== false) stats.review++;
+        else stats.ignored++; // review item already exists (re-read row)
       } else {
         const outcome = await store.importPayment(decision.client, payment, { kind: decision.kind });
         if (outcome === "imported") stats.imported++;
         else if (outcome === "exists") stats.alreadyImported++;
-        else {
-          await store.addReview(payment, outcome);
-          stats.review++;
-        }
+        else if ((await store.addReview(payment, outcome)) !== false) stats.review++;
+        else stats.ignored++; // review item already exists (re-read row)
       }
     }
 
@@ -466,6 +496,7 @@ module.exports = {
   buildAllocationRows,
   fetchFeedPage,
   runImport,
+  rewindCursor,
   planReversal,
   replayAllocations,
   isReversal,

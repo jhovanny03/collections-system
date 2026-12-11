@@ -438,3 +438,27 @@ test("buildSetupClient: Pay in full keeps the date the rest is due (billing's, e
   assert.equal(buildSetupClient({ caseDoc, invoices: full, roles: { 50: "full" } }).payInFullDue, "2026-02-01");
   assert.equal(buildSetupClient({ caseDoc, invoices: full, roles: { 50: "full" }, fullDueDates: { 50: "2026-04-30" } }).payInFullDue, "2026-04-30");
 });
+
+test("runAll: a throwing closures / link-issues / received step does not skip the portfolio refresh or markRun", async () => {
+  const calls = [];
+  const store = {
+    getCursor: async () => null, saveCursor: async () => {}, upsertMirror: async () => {},
+    loadClientsByCaseId: async () => new Map(), refreshCases: async () => 0,
+    importPayment: async () => "imported", addReview: async () => {},
+    refreshMyCaseReceived: async () => { throw new Error("received down"); },
+    syncCaseClosures: async () => { throw new Error("closures down"); },
+    refreshLinkIssues: async () => { throw new Error("links down"); },
+    refreshPortfolio: async () => { calls.push("portfolio"); return {}; },
+    markRun: async () => { calls.push("markRun"); },
+  };
+  const pages = {
+    "/feed/cases": { cases: [{ id: "1", status: "open", name: "X" }], next_cursor: null, has_more: false },
+    "/feed/invoices": { invoices: [], next_cursor: null, has_more: false },
+    "/feed/payments": { payments: [{ id: "9", case_id: "1", invoice_id: "2", status: "success", amount: "5.00", payment_date: "2026-02-15" }], next_cursor: null, has_more: false },
+  };
+  const warns = [];
+  await runAll({ store, baseUrl: "http://x", token: "t", log: { warn: (...a) => warns.push(a.join(" ")) },
+    fetchImpl: async (url) => ({ ok: true, status: 200, json: async () => pages[new URL(url).pathname] }) });
+  assert.deepEqual(calls, ["portfolio", "markRun"]);
+  assert.equal(warns.length, 3);
+});

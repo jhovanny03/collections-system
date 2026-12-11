@@ -43,3 +43,14 @@ test("removal-defense initial payments are told apart (case type, practice area 
   assert.equal(isRemovalDefense({ caseType: "VAWA SPOUSE", invoiceServices: { 77: "Removal defense" } }, { invoiceId: "78" }), false);
   assert.equal(isRemovalDefense({ caseType: "MARRIAGE AOS", mycasePracticeArea: "Marriage AOS During Removal" }, {}), false);
 });
+
+test("mycaseDocFor: a multi-case client compares against the sum of its cases' open balances", () => {
+  const { mycaseDocFor } = require("./portfolioSnapshot");
+  const c = { mycaseCaseId: "1", mycaseCaseIds: ["1", "2"] };
+  const cases = new Map([["1", { openBalance: 1000.1 }], ["2", { openBalance: 500.2 }]]);
+  assert.equal(mycaseDocFor(c, cases).openBalance, 1500.3);
+  assert.equal(mycaseDocFor(c, new Map([["1", { openBalance: 1000 }]])), null); // a case doc is missing: skip
+  assert.equal(mycaseDocFor(c, new Map([["1", { openBalance: 1000 }], ["2", {}]])), null); // no balance: skip
+  assert.equal(mycaseDocFor({ mycaseCaseId: "1" }, cases).openBalance, 1000.1); // single case unchanged
+  assert.equal(mycaseDocFor({}, cases), undefined);
+});

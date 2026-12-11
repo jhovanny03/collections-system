@@ -16,6 +16,7 @@ import { collectionRateByMonth, money, pct, monthLabel, clientName } from "../bi
 import { monthDueCollected } from "../billing/ledger";
 import { chartColors } from "../theme/brand";
 import { StatCard, Section, Tiles } from "../ui/kit";
+import { csvCell } from "../utils/csv";
 
 export default function DueCollectedReport() {
   const theme = useTheme();
@@ -54,9 +55,8 @@ export default function DueCollectedReport() {
   const unpaid = useMemo(() => detail.filter((r) => r.collected < r.due - 0.005).sort((a, b) => b.due - b.collected - (a.due - a.collected)), [detail]);
 
   const exportUnpaid = () => {
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = [["Client", "Case type", "Due", "Paid", "Missing"], ...unpaid.map((r) => [clientName(r.c), r.c.caseType || "", r.due, r.collected, (r.due - r.collected).toFixed(2)])];
-    const url = URL.createObjectURL(new Blob([rows.map((x) => x.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([rows.map((x) => x.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `not-paid-${sel}.csv`;

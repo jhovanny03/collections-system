@@ -19,8 +19,6 @@ import {
 } from "firebase/auth";
 import verticalLogo from "../assets/Vertical Logo ENG.png"; // ✅ your logo
 
-const GENERATE_RESET_ENDPOINT =
-  "https://us-central1-collectionsapp-7d351.cloudfunctions.net/generateResetLinkHttp";
 const MIN_LEN = 6;
 
 // 🎨 Brand colors
@@ -39,7 +37,7 @@ export default function ActionHandler() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [, setEmail] = useState(""); // kept for the verify flow; not shown
-  const [resetLink, setResetLink] = useState("");
+
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetDone, setResetDone] = useState(false);
@@ -81,27 +79,8 @@ export default function ActionHandler() {
             return;
           }
 
-          try {
-            const resp = await fetch(GENERATE_RESET_ENDPOINT, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ email: emailFromCode }),
-            });
-            if (!resp.ok) {
-              const j = await resp.json().catch(() => ({}));
-              throw new Error(j.error || `HTTP ${resp.status}`);
-            }
-            const { resetLink: rl } = await resp.json();
-            if (!cancelled) {
-              setResetLink(rl);
-              setInfo("Email verified! Next, set your password.");
-            }
-          } catch {
-            setError(
-              "Email verified, but we couldn’t create a password link. Ask your admin to resend a reset email."
-            );
-            return;
-          }
+          // Sign-in is with the firm Google account only: no password to set.
+          if (!cancelled) setInfo("Email verified. Sign in with your firm Google account.");
         }
 
         if (mode === "resetPassword") {
@@ -209,13 +188,12 @@ export default function ActionHandler() {
             </Alert>
           )}
 
-          {/* ✅ After verify: show ONLY "Set Password" */}
+          {/* After verify: back to sign-in (Google) */}
           {!loading && !error && mode === "verifyEmail" && (
             <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
               <Button
                 variant="contained"
-                onClick={() => resetLink && (window.location.href = resetLink)}
-                disabled={!resetLink}
+                onClick={() => navigate("/login")}
                 sx={{
                   textTransform: "none",
                   fontWeight: 700,
@@ -224,7 +202,7 @@ export default function ActionHandler() {
                   "&:hover": { bgcolor: "#12867D" },
                 }}
               >
-                Set Password
+                Go to sign in
               </Button>
             </Box>
           )}

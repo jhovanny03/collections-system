@@ -16,6 +16,8 @@ import { useBook } from "../data/BookProvider";
 import { money, pct, AGING_BUCKETS } from "../billing/portfolio";
 import { ago } from "../billing/contact";
 import AgingTrend from "./AgingTrend";
+import { csvCell } from "../utils/csv";
+import { todayYMD } from "../utils/dates";
 
 const KEYS = AGING_BUCKETS.map((b) => b.key);
 // One colour per bucket, from calm to urgent.
@@ -92,16 +94,15 @@ export default function AgingReport() {
   );
 
   const exportCsv = () => {
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     // Accountant detail: the client's bucket, and the same debt split installment by installment.
     const header = ["Client", "Case title", "Case type", "Status", "Source", "Age (oldest unpaid)", "Owed", "Months behind", ...AGING_BUCKETS.map((b) => `By installment ${b.label}`), "Last payment", "Last contact"];
     const body = list.map((r) => [r.name, r.caseTitle, r.caseType, r.status, r.source, labelOf(bucketOf(r)), r.aging.total.toFixed(2), r.missedMonths,
-      ...KEYS.map((k) => (r.agingByInstallment?.[k] || 0).toFixed(2)), r.lastPayment ? `${r.lastPayment.date} ${r.lastPayment.amount}` : "", r.lastContact?.at ? r.lastContact.at.toISOString().slice(0, 10) : ""]);
+      ...KEYS.map((k) => (r.agingByInstallment?.[k] || 0).toFixed(2)), r.lastPayment ? `${r.lastPayment.date} ${r.lastPayment.amount}` : "", r.lastContact?.at ? todayYMD(r.lastContact.at) : ""]);
     body.push(["TOTAL", "", "", "", "", "", shownTotal.toFixed(2), "", ...KEYS.map(() => ""), "", ""]);
-    const url = URL.createObjectURL(new Blob([[header, ...body].map((x) => x.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+    const url = URL.createObjectURL(new Blob([[header, ...body].map((x) => x.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
     const a = document.createElement("a");
     a.href = url;
-    a.download = `ar-aging-${bucket}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `ar-aging-${bucket}-${todayYMD()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

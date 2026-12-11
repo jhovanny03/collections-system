@@ -15,7 +15,6 @@
 import { parseDate } from "../utils/dates";
 
 export const GRACE_DAYS = 3;
-const DAY = 864e5;
 const LOG_RE = /promised to pay \$([\d,]+(?:\.\d+)?) on (\d{4}-\d{2}-\d{2})/i;
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
@@ -37,7 +36,8 @@ export function clientPromises(client, promiseDocs = []) {
   const seen = new Set(docs.map(key));
   const logs = promisesFromLogs(client || {}).filter((p) => !seen.has(key(p)));
   return [...docs, ...logs]
-    .filter((p) => parseDate(p.date))
+    // A promise staff removed does not count (it still dedupes its call-log copy above).
+    .filter((p) => parseDate(p.date) && p.status !== "removed")
     .sort((a, b) => String(a.createdAt || a.date).localeCompare(String(b.createdAt || b.date)));
 }
 
@@ -56,8 +56,10 @@ export function promiseRecord(client, promiseDocs, payments, today = new Date())
 
   const list = promises.map((p, i) => {
     const due = startOfDay(parseDate(p.date));
-    const made = parseDate(p.createdAt) ? startOfDay(parseDate(p.createdAt)) : new Date(due.getTime() - 30 * DAY);
-    const graceEnd = new Date(due.getTime() + (GRACE_DAYS + 1) * DAY - 1);
+    // Calendar days (not 24-hour blocks), so a clock change inside the window moves nothing.
+    const made = parseDate(p.createdAt) ? startOfDay(parseDate(p.createdAt)) : new Date(due.getFullYear(), due.getMonth(), due.getDate() - 30);
+    // The last millisecond of the GRACE_DAYS-th day after the date.
+    const graceEnd = new Date(due.getFullYear(), due.getMonth(), due.getDate() + GRACE_DAYS + 1, 0, 0, 0, -1);
     const next = promises[i + 1];
     const nextMade = next && parseDate(next.createdAt) ? parseDate(next.createdAt) : null;
     const amount = Number(p.amount || 0);

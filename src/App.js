@@ -43,8 +43,6 @@ import CaseSetup from "./pages/CaseSetup";
 import { FEATURES } from "./config/features";
 import Welcome from "./pages/Welcome";
 import Onboarding from "./pages/Onboarding";
-import ActionHandler from "./pages/ActionHandler";
-import ForgotPassword from "./pages/ForgotPassword";
 
 import { AuthProvider } from "./auth/AuthProvider";
 import PrivateRoute from "./auth/PrivateRoute";
@@ -78,7 +76,7 @@ function ThemeAndRoutes() {
 
   const isLoginPage = location.pathname === "/login";
   // /login-preview: the sign-in page without the signed-in redirect, local dev only.
-  const isStandalonePage = ["/login", "/login-preview", "/welcome", "/action", "/forgot-password"].includes(
+  const isStandalonePage = ["/login", "/login-preview", "/welcome"].includes(
     location.pathname
   );
   const inLayout = !isStandalonePage && location.pathname !== "/onboarding";
@@ -176,8 +174,6 @@ function ThemeAndRoutes() {
               <Route path="/login" element={<Login />} />
               {process.env.NODE_ENV === "development" && <Route path="/login-preview" element={<Login />} />}
               <Route path="/welcome" element={<Welcome />} />
-              <Route path="/action" element={<ActionHandler />} />
-              <Route path="/forgot-password" element={<ForgotPassword />} />
 
               <Route
                 path="/onboarding"

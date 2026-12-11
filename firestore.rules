@@ -8,9 +8,12 @@ rules_version = '2';
 //   manages  manage people and roles (users, roles); only the owner can make an owner
 // The original roles with no saved role use their old meaning:
 //   basic (Viewer) read only · editor (Billing) writes · lead + assigns · admin + manages.
-// Everyone signed in reads everything except tasks (and changes only their own name/photo).
+// Everyone signed in reads everything except tasks and the removed list (and changes only
+// their own name/photo). Collections only the server writes are read-only for everyone.
 // Only signed-in @rahmanlawpllc.com Google accounts get in, and a disabled account gets
-// nothing (except the owner, who can never be locked out). Nobody can raise their own role.
+// nothing (except the owner, who can never be locked out). A person removed on Users & roles
+// is on blockedEmails/{email} (written by the deleteUser function) and gets nothing either,
+// even after signing in again with a new account. Nobody can raise their own role.
 // The Cloud Functions use the Admin SDK and are not affected by these rules.
 // Tests: rules-tests/ (npm test, runs the Firestore emulator).
 service cloud.firestore {
@@ -23,7 +26,13 @@ service cloud.firestore {
     function firm() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email.lower().matches('.*@rahmanlawpllc[.]com');
+        && request.auth.token.email.lower().matches('.*@rahmanlawpllc[.]com')
+        && (owner() || !blocked());
+    }
+    // Removed on Users & roles (functions/index.js deleteUser; inviteUser lifts it).
+    // The document id is the lowercased email.
+    function blocked() {
+      return exists(/databases/$(database)/documents/blockedEmails/$(request.auth.token.email.lower()));
     }
     function me() {
       return /databases/$(database)/documents/users/$(request.auth.uid);
@@ -74,18 +83,29 @@ service cloud.firestore {
     }
 
     /* ---------------------------------- users ---------------------------------- */
+    function photoOk(url) {
+      return url == null || url == ''
+        || (url is string && (url.matches('https://firebasestorage[.]googleapis[.]com/.*')
+          || url.matches('https://lh[0-9][.]googleusercontent[.]com/.*')));
+    }
     match /users/{uid} {
       allow read: if reader();
 
-      // First sign-in: your own profile, as a Viewer (the owner as master).
+      // First sign-in: your own profile, as a Viewer (the owner as master), with your own
+      // sign-in email.
       allow create: if firm() && request.auth.uid == uid
         && request.resource.data.get('role', 'basic') == (owner() ? 'master' : 'basic')
-        && request.resource.data.get('disabled', false) == false;
+        && request.resource.data.get('disabled', false) == false
+        && request.resource.data.get('email', request.auth.token.email).lower() == request.auth.token.email.lower()
+        && photoOk(request.resource.data.get('profileImageURL', ''));
 
       // Your own profile: anything but role, disabled and email. An old profile with no
-      // role may get the default one (src/auth/AuthProvider.jsx does this).
+      // role may get the default one (src/auth/AuthProvider.jsx does this). A photo is one
+      // uploaded to the app's Storage (src/services/userService.js) or a Google account photo.
       allow update: if (active() && request.auth.uid == uid
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'disabled', 'email']))
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'disabled', 'email'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['profileImageURL'])
+            || photoOk(request.resource.data.get('profileImageURL', ''))))
         || (active() && request.auth.uid == uid && !('role' in resource.data)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
           && request.resource.data.role == (owner() ? 'master' : 'basic'));
@@ -149,16 +169,33 @@ service cloud.firestore {
       allow delete: if lead();
     }
 
+    /* ------------------------------ removed people ------------------------------ */
+    // Written only by the functions (deleteUser / inviteUser). Admins may read the list.
+    match /blockedEmails/{email} {
+      allow read: if admin();
+    }
+
     /* ------------------------------ everything else ----------------------------- */
-    // Clients, payments, follow-ups, promises, MyCase mirror, prepared figures, reports...
-    // Everyone in the firm reads; the billing team and up write. Collections only the
-    // server writes (MyCase mirror, portfolio, RingCentral) are written by the functions,
-    // which these rules do not limit.
-    // (Rules that match the same document add up, so "users", "roles" and "tasks" are left
-    // out here: otherwise the billing team could change roles or anyone's tasks through this rule.)
+    // Clients, follow-ups, promises, terminations, letters...: everyone in the firm reads;
+    // the billing team and up write.
+    // Collections only the server writes (the MyCase mirror and review queue, payments
+    // records, portfolio figures, RingCentral calls, aging snapshots, briefing notes, close
+    // checks, sync status, removed people) are read-only here: the functions write them
+    // with the Admin SDK, which these rules do not limit.
+    // (Rules that match the same document add up, so "users", "roles", "tasks" and
+    // "blockedEmails" are left out here: otherwise the billing team could change roles,
+    // anyone's tasks or the removed list through this rule. "terminations" stays in: billing
+    // works terminations through the steps with this rule.)
     match /{collection}/{document=**} {
-      allow read: if reader() && collection != 'tasks';
-      allow write: if editor() && !(collection in ['users', 'roles', 'tasks']);
+      allow read: if reader() && !(collection in ['tasks', 'blockedEmails']);
+      allow write: if editor() && !(collection in [
+        'users', 'roles', 'tasks', 'blockedEmails',
+        'mycaseCases', 'mycaseInvoices', 'mycasePayments', 'mycaseClients',
+        'mycasePaymentReview', 'mycaseHandled', 'mycaseLinkIssues',
+        'payments', 'paymentAllocations',
+        'portfolio', 'portfolioRows', 'portfolioHealth',
+        'integrations', 'ringcentralCalls', 'agingSnapshots', 'briefingNotes', 'closeChecks'
+      ]);
     }
   }
 }

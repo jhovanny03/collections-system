@@ -64,6 +64,8 @@ export default function MonthlyBriefing({ openReport }) {
   const monthKey = s.month.key;
   const monthName = monthLabel(monthKey, "long");
   const shortMonth = monthName.split(" ")[0];
+  // Before the 15th this month's installments are not due (older saved figures: today's date).
+  const notDueYet = s.pastDue.notDueYet != null ? !!s.pastDue.notDueYet : new Date().getDate() < 15;
 
   // This month's follow-up list.
   useEffect(() => {
@@ -190,7 +192,9 @@ export default function MonthlyBriefing({ openReport }) {
         {sec("money", <>Clients owe <b>{money(s.outstanding)}</b> that was due by today ({s.outstandingClients.toLocaleString()} clients). <b>{kfmt(s.leftOnPlans)}</b> is still to come on plans, including installments not due yet.</>, <>
           <Kpis>
             <Kpi label="Outstanding" value={money(s.outstanding)} sub={`${s.outstandingClients.toLocaleString()} clients`} />
-            <Kpi label="Past due this month" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients} were current`} color="secondary.main" />
+            {notDueYet
+              ? <Kpi label="Past due this month" value="Due the 15th" sub={`${shortMonth}'s installments are not due yet`} color="secondary.main" />
+              : <Kpi label="Past due this month" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients} were current`} color="secondary.main" />}
             <Kpi label="Left to collect on plans" value={kfmt(s.leftOnPlans)} sub={`${s.clients.inPlan.toLocaleString()} clients paying`} />
             <Kpi label="Plan ended, still owes" value={kfmt(s.planEnded.amount)} sub={`${s.planEnded.clients} clients`} color="error.main" />
             <Kpi label="Collected this year" value={kfmt(s.collected.ytd)} sub="all payments" color="success.main" />
@@ -198,7 +202,7 @@ export default function MonthlyBriefing({ openReport }) {
           <Panel title="Due vs collected, last 12 months"><DueCollectedChart months={months} colors={colors} /></Panel>
         </>)}
 
-        {sec("aging", <><b>{b90 ? money(b90.amount) : "—"}</b> of what's owed is 90+ days old ({b90 ? b90.clients : 0} clients). Only <b>{money(s.pastDue.amount)}</b> is from {shortMonth}: clients who were current and missed the 15th.</>, (
+        {sec("aging", <><b>{b90 ? money(b90.amount) : "—"}</b> of what's owed is 90+ days old ({b90 ? b90.clients : 0} clients).{notDueYet ? <> {shortMonth}'s installments are not due until the 15th.</> : <> Only <b>{money(s.pastDue.amount)}</b> is from {shortMonth}: clients who were current and missed the 15th.</>}</>, (
           <Panel><AgingPanel buckets={s.buckets || []} total={s.receivable.amount} clients={s.receivable.clients} /></Panel>
         ))}
 
@@ -206,7 +210,9 @@ export default function MonthlyBriefing({ openReport }) {
           <Kpis>
             <Kpi label={`Due in ${shortMonth}`} value={money(s.month.expected)} sub="from clients who were current" />
             <Kpi label="Collected" value={money(s.month.collectedOnPlan)} sub={pct(s.month.collectionRate, 1)} color="success.main" />
-            <Kpi label="Not paid" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients} clients`} color="secondary.main" />
+            {notDueYet
+              ? <Kpi label="Not paid yet" value={money(Math.max(0, s.month.expected - s.month.collectedOnPlan))} sub="not due until the 15th" color="secondary.main" />
+              : <Kpi label="Not paid" value={money(s.pastDue.amount)} sub={`${s.pastDue.clients} clients`} color="secondary.main" />}
             <Kpi label="12-month rate" value={avgRate == null ? "—" : pct(avgRate)} sub="due vs collected" />
           </Kpis>
         ))}

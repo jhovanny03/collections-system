@@ -48,10 +48,14 @@ function relative(date, today) {
 function historyStatus(h, today) {
   if (h.status === "kept") return "kept";
   if (h.status === "broken") return "missed";
+  // Changed to a new date or amount: shown as moved, never counted as missed or kept.
+  if (h.status === "rescheduled") return "moved";
   const d0 = startOfDay(h.date).getTime();
   if (d0 === today.getTime()) return "today";
   if (d0 > today.getTime()) return "upcoming";
-  return today.getTime() - d0 <= GRACE_DAYS * DAY ? "grace" : "missed";
+  const graceEnd = startOfDay(h.date);
+  graceEnd.setDate(graceEnd.getDate() + GRACE_DAYS);
+  return today.getTime() <= graceEnd.getTime() ? "grace" : "missed";
 }
 
 function Num({ label, value, sub, color, onClick }) {
@@ -89,7 +93,7 @@ export default function PromisedPayments() {
 
   useEffect(() => {
     getDocs(collection(db, "paymentPromises"))
-      .then((s) => setHistory(s.docs.map((d) => ({ id: d.id, ...d.data() }))))
+      .then((s) => setHistory(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((h) => h.status !== "removed")))
       .catch(() => setHistory([]));
   }, []);
 
@@ -324,7 +328,7 @@ export default function PromisedPayments() {
                         <TableCell align="right">{h.paidAmount != null ? money(h.paidAmount) : "—"}</TableCell>
                         <TableCell>{h.createdBy || "—"}{h.made ? <Typography variant="caption" color="text.secondary" display="block">{h.made.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</Typography> : null}</TableCell>
                         <TableCell>
-                          <Chip size="small" label={h.status === "kept" ? "Kept" : h.status === "broken" ? "Broken" : "Open"} color={h.status === "kept" ? "success" : h.status === "broken" ? "error" : "default"} variant={h.status === "open" ? "outlined" : "filled"} />
+                          <Chip size="small" label={h.status === "kept" ? "Kept" : h.status === "broken" ? "Broken" : h.status === "rescheduled" ? "Moved" : "Open"} color={h.status === "kept" ? "success" : h.status === "broken" ? "error" : "default"} variant={h.status === "open" ? "outlined" : "filled"} />
                         </TableCell>
                       </TableRow>
                     ))}

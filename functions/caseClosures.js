@@ -77,11 +77,13 @@ async function syncCaseClosures(db, { caseIds = [], clientsByCaseId, all = false
     const missing = new Set();
     for (const id of chunk) for (const c of clientsByCaseId.get(id) || []) for (const o of caseIdsOf(c)) if (!caseDocs.has(o)) missing.add(o);
     if (missing.size) (await db.getAll(...[...missing].map((id) => db.collection("mycaseCases").doc(id)))).forEach((s) => s.exists && caseDocs.set(s.id, s.data()));
-    const batch = db.batch();
+    // Up to 2 writes per client (filed + closure); commit at 450, Firestore's limit is 500.
+    let batch = db.batch();
     let writes = 0;
-    snaps.forEach((s) => {
-      if (!s.exists) return;
+    for (const s of snaps) {
+      if (!s.exists) continue;
       for (const client of clientsByCaseId.get(s.id) || []) {
+        if (writes + 2 > 450) { await batch.commit(); batch = db.batch(); writes = 0; }
         // A client on several cases changed in this run is handled once.
         if (done.has(client.id)) continue;
         done.add(client.id);
@@ -106,7 +108,7 @@ async function syncCaseClosures(db, { caseIds = [], clientsByCaseId, all = false
         batch.update(db.collection("clients").doc(client.id), { ...r.update, communicationLogs: arrayUnion(logEntry) });
         writes++;
       }
-    });
+    }
     if (writes) await batch.commit();
     // (A client can get both a filed and a closure update: two updates to one doc in a
     // batch are applied in order, which is fine.)

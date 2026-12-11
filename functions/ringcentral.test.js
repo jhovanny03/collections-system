@@ -100,3 +100,77 @@ test("followUpUpdate: calls after the 15th move a follow-up forward, never over 
   assert.equal(promise.status, undefined); // counts only
   assert.equal(promise.rcReached, 1);
 });
+
+/* ---- paging and write order ---- */
+function fakeRcDb({ failOnCallSet = false } = {}) {
+  const store = new Map([["integrations/ringcentral", { lastTo: "2026-12-01T00:00:00.000Z" }], ["clients/c1", { status: "active", mycasePhones: ["+15551234567"], communicationLogs: [] }]]);
+  const calls = new Map();
+  const events = [];
+  const docRef = (path) => ({
+    get: async () => ({ exists: store.has(path), data: () => store.get(path) }),
+    set: async (v) => { events.push(`set ${path}`); store.set(path, { ...(store.get(path) || {}), ...v }); },
+    update: async (v) => {
+      events.push(`update ${path}`);
+      const cur = { ...(store.get(path) || {}) };
+      for (const [k, val] of Object.entries(v)) {
+        cur[k] = val && val.__union ? [...(cur[k] || []).filter((x) => JSON.stringify(x) !== JSON.stringify(val.__union)), val.__union] : val;
+      }
+      store.set(path, cur);
+    },
+  });
+  const db = {
+    doc: docRef,
+    collection: (name) => ({
+      where: () => ({ get: async () => ({ docs: name === "ringcentralCalls" ? [...calls.values()].map((d) => ({ data: () => d })) : [], forEach: (fn) => name === "clients" && fn({ id: "c1", data: () => store.get("clients/c1") }) }) }),
+      doc: (id) => ({
+        get: async () => ({ exists: calls.has(id), data: () => calls.get(id) }),
+        set: async (v) => {
+          if (failOnCallSet) throw new Error("crash");
+          events.push(`set call ${id}`); calls.set(id, { ...(calls.get(id) || {}), ...v });
+        },
+      }),
+    }),
+  };
+  return { db, store, calls, events };
+}
+const rcRecord = { id: "77", type: "Voice", direction: "Outbound", startTime: "2026-12-09T15:00:00.000Z", duration: 300, result: "Call connected",
+  from: { extensionNumber: "99031" }, to: { phoneNumber: "+15551234567" } };
+const admin = { firestore: { FieldValue: { arrayUnion: (x) => ({ __union: x }) } } };
+const jsonPage = (records, next) => ({ ok: true, status: 200, json: async () => ({ records, navigation: next ? { nextPage: { uri: "x" } } : {} }) });
+
+test("fetchCallLog flags truncation when maxPages ends while a next page exists", async () => {
+  const { fetchCallLog } = require("./ringcentral");
+  const out = await fetchCallLog({ token: "t", dateFrom: "x", maxPages: 2, fetchImpl: async () => jsonPage([{ id: "1" }], true) });
+  assert.equal(out.length, 2);
+  assert.equal(out.truncated, true);
+  const done = await fetchCallLog({ token: "t", dateFrom: "x", maxPages: 2, fetchImpl: async () => jsonPage([{ id: "1" }], false) });
+  assert.equal(done.truncated, false);
+});
+
+test("importCalls does not advance lastTo when the call log was truncated", async () => {
+  const { importCalls } = require("./ringcentral");
+  const { db, store } = fakeRcDb();
+  const warn = console.warn; console.warn = () => {};
+  try {
+    const r = await importCalls(db, { token: "t", since: "2026-01-01", now: new Date("2026-12-10T12:00:00Z"), admin, fetchImpl: async () => jsonPage([rcRecord], true) });
+    assert.equal(r.truncated, true);
+  } finally { console.warn = warn; }
+  assert.equal(store.get("integrations/ringcentral").lastTo, "2026-12-01T00:00:00.000Z");
+});
+
+test("importCalls writes the client log line before the call doc, and repairs a crash in between", async () => {
+  const { importCalls } = require("./ringcentral");
+  const crashing = fakeRcDb({ failOnCallSet: true });
+  const opts = (fx) => ({ token: "t", since: "2026-01-01", now: new Date("2026-12-10T12:00:00Z"), admin, fetchImpl: async () => jsonPage([rcRecord], false) });
+  await assert.rejects(importCalls(crashing.db, opts()), /crash/);
+  assert.equal(crashing.store.get("clients/c1").communicationLogs.length, 1); // line is in, call doc is not
+  assert.ok(!crashing.calls.has("77"));
+  // Next run (doc now writable) completes the call without a second log line.
+  const ok = fakeRcDb();
+  ok.store.set("clients/c1", crashing.store.get("clients/c1"));
+  const r = await importCalls(ok.db, opts());
+  assert.equal(r.matched, 1);
+  assert.equal(ok.store.get("clients/c1").communicationLogs.length, 1);
+  assert.ok(ok.calls.has("77"));
+  assert.ok(ok.events.indexOf("update clients/c1") < ok.events.indexOf("set call 77"));
+});

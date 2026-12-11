@@ -19,6 +19,10 @@ export const money = (n, digits = 0) =>
   `${Number(n || 0) < 0 ? "-" : ""}$${Math.abs(Number(n || 0)).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 export const pct = (n, digits = 0) => (n == null || !isFinite(n) ? "—" : `${(n * 100).toFixed(digits)}%`);
 export const clientName = (c) => `${c.firstName || ""} ${c.lastName || ""}`.trim() || c.name || "Unnamed client";
+/** Same day of last month (its last day when last month is shorter: Mar 31 -> Feb 28). */
+const lastMonthSameDayOf = (asOf) => new Date(asOf.getFullYear(), asOf.getMonth() - 1, Math.min(asOf.getDate(), new Date(asOf.getFullYear(), asOf.getMonth(), 0).getDate()));
+/** This month's installments are due on the 15th (from 00:00, as in the ledger): not due before. */
+export const beforeDueDay = (asOf) => asOf.getDate() < 15;
 
 /** Aging groups by months behind (the 15th is the due day). */
 export const AGING = [
@@ -86,7 +90,8 @@ function lastInstallment(c) {
 export function clientRows(clients, asOf = new Date()) {
   const month = ymOf(asOf);
   const lastMonthStart = new Date(asOf.getFullYear(), asOf.getMonth() - 1, 1);
-  const lastMonthSameDay = new Date(asOf.getFullYear(), asOf.getMonth() - 1, Math.min(asOf.getDate(), 28), 23, 59, 59);
+  const lastMonthSameDay = lastMonthSameDayOf(asOf);
+  lastMonthSameDay.setHours(23, 59, 59);
   const dayStart = new Date(asOf.getFullYear(), asOf.getMonth(), asOf.getDate());
   const weekStart = new Date(dayStart);
   weekStart.setDate(dayStart.getDate() - ((dayStart.getDay() + 6) % 7)); // Monday
@@ -188,7 +193,9 @@ export function summarize(rows, payments, asOf = new Date()) {
   // paid all of this month's installment (the same clients as the collection rate, so
   // due - collected = past due). Clients already behind are in Outstanding / Aging.
   // A client with any older month unpaid (on any plan) is "already behind", not here.
-  const missedThisMonth = open.filter((r) => r.pastMonthsDue <= 0.005 && r.expectedThisMonth - r.collectedThisMonth > 0.005);
+  // Before the 15th this month's installment is not due yet: nobody has missed it.
+  const notDueYet = beforeDueDay(asOf);
+  const missedThisMonth = notDueYet ? [] : open.filter((r) => r.pastMonthsDue <= 0.005 && r.expectedThisMonth - r.collectedThisMonth > 0.005);
   // This month's installments still unpaid by clients who were already behind (in 0-30 too).
   const behindThisMonth = open.reduce((s, r) => s + r.dueThisMonth, 0) - missedThisMonth.reduce((s, r) => s + (r.expectedThisMonth - r.collectedThisMonth), 0);
   const ended = plan.filter((r) => r.planEnded);
@@ -201,7 +208,7 @@ export function summarize(rows, payments, asOf = new Date()) {
   weekStart.setHours(0, 0, 0, 0);
   const year = String(asOf.getFullYear());
   // Same point in last month, for a fair month-to-date comparison.
-  const lastMonthSameDay = ymdOf(new Date(asOf.getFullYear(), asOf.getMonth() - 1, Math.min(asOf.getDate(), 28)));
+  const lastMonthSameDay = ymdOf(lastMonthSameDayOf(asOf));
 
   const received = payments.filter((p) => p.amount > 0);
   const sum = (list) => list.reduce((s, p) => s + p.amount, 0);
@@ -239,13 +246,16 @@ export function summarize(rows, payments, asOf = new Date()) {
     // Left to collect on all plans, future installments included.
     leftOnPlans: plan.reduce((s, r) => s + r.balance, 0),
     // Past due = this month's installment, missed by clients who were current (after the 15th).
+    // Before the 15th everything is 0 and notDueYet is true: pages say "not due until the
+    // 15th" instead of showing 0 as if everyone had paid.
     pastDue: {
       clients: missedThisMonth.length,
       amount: missedThisMonth.reduce((s, r) => s + (r.expectedThisMonth - r.collectedThisMonth), 0),
-      rate: plan.length ? missedThisMonth.length / plan.length : null,
+      rate: notDueYet ? null : plan.length ? missedThisMonth.length / plan.length : null,
       // This month's installments of clients already behind: also in Aging 0-30.
-      behindAmount: Math.max(0, behindThisMonth),
-      behindClients: open.filter((r) => r.dueThisMonth > 0 && !missedThisMonth.includes(r)).length,
+      behindAmount: notDueYet ? 0 : Math.max(0, behindThisMonth),
+      behindClients: notDueYet ? 0 : open.filter((r) => r.dueThisMonth > 0 && !missedThisMonth.includes(r)).length,
+      notDueYet,
     },
     planEnded: { clients: ended.length, amount: ended.reduce((s, r) => s + r.amountDue, 0) },
     // Not in Outstanding / Aging: intake's (Initial payments page).

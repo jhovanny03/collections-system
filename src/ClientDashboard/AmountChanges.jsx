@@ -9,6 +9,7 @@ import {
 import { doc, updateDoc } from "firebase/firestore";
 import db from "../firebase";
 import { getActor } from "../auth/actor";
+import { parseDate, todayYMD } from "../utils/dates";
 import { amountTargets, amountChangeUpdates, removeAdjustmentUpdates, previewChange, stretches } from "../billing/amountChange";
 import { monthName } from "./ProfileOverview";
 import { Section } from "../ui/kit";
@@ -140,7 +141,7 @@ export default function AmountChanges({ client, editor }) {
                       <Typography variant="body2">
                         {money(a.amount)} {a.months ? `for ${a.months} month${a.months === 1 ? "" : "s"} from ${monthName(a.start)}` : `from ${monthName(a.start)} on`}
                         {a.note ? ` · ${a.note}` : ""}
-                        <Typography component="span" variant="caption" color="text.secondary">{a.by ? ` · ${a.by}` : ""}{a.at ? `, ${String(a.at).slice(0, 10)}` : ""}</Typography>
+                        <Typography component="span" variant="caption" color="text.secondary">{a.by ? ` · ${a.by}` : ""}{parseDate(a.at) ? `, ${todayYMD(parseDate(a.at))}` : ""}</Typography>
                       </Typography>
                       {editor && <Button size="small" color="inherit" onClick={() => remove(t, i)}>Take back</Button>}
                     </Stack>

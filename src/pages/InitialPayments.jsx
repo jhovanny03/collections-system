@@ -26,6 +26,7 @@ import { FONT_HEADING } from "../theme/brand";
 import { PageHeader, Empty } from "../ui/kit";
 import { grow, growX } from "../Dashboard/homeCharts";
 import { initials } from "../Clients/ClientPanel";
+import { csvCell } from "../utils/csv";
 
 const MYCASE = "https://law-firm-of-moumita-rahman-pllc.mycase.com/court_cases/";
 const daysSince = (d) => (d ? Math.floor((Date.now() - d.getTime()) / 864e5) : null);
@@ -48,8 +49,7 @@ function ageColors(theme, d) {
 }
 
 function csv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const url = URL.createObjectURL(new Blob([[header, ...rows].map((r) => r.map(esc).join(",")).join("\n")], { type: "text/csv" }));
+  const url = URL.createObjectURL(new Blob([[header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

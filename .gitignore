@@ -28,3 +28,12 @@ yarn-error.log*
 
 # Firebase emulator logs (npm run demo:emulators)
 *-debug.log
+
+# env files, keys and Firebase deploy cache (functions/.env.collectionsapp-7d351 holds
+# non-secret config and stays tracked on purpose)
+.env
+.env.*
+!functions/.env.collectionsapp-7d351
+*-firebase-adminsdk-*.json
+*.pem
+.firebase/

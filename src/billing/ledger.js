@@ -9,7 +9,9 @@
 //    after the pause.
 //  - Each month's amount comes from the installment schedule (fallback: the plan's
 //    monthly amount, then $500). The plan stops at its balance (invoice + balance
-//    adjustments − initial payment); the last installment is whatever is left.
+//    adjustments − initial payment); the last installment is whatever is left, and a
+//    remainder under $1 goes on the installment before it (no $0.01 month). A client who
+//    has paid all but less than $1 of the plan is paid in full (3 × $333.33 of $1,000).
 //  - Payments made after the initial payment (or, with no initial date, every payment
 //    not marked initial) pay the oldest unpaid installment first, cents included.
 import { planViews } from "./plans";
@@ -87,11 +89,14 @@ export function installmentPayments(c, cutoff = new Date(8640000000000000)) {
  */
 export function planLedger(c, asOf = new Date(), cutoff = asOf) {
   const status = String(c.status || "active").toLowerCase();
-  const cap = planBalance(c);
+  let cap = planBalance(c);
   const startRaw = c.expectedAnchor || c.firstInstallmentDate;
   const start = parseDate(startRaw);
   const pays = installmentPayments(c, cutoff);
   const paidTotal = pays.reduce((s, p) => s + p.amount, 0);
+  // Cents: within $1 of the plan's balance counts as paid in full (no $0.01 still owed).
+  const short = cap - paidTotal;
+  if (short > 0.005 && short < 1) cap = paidTotal;
   // A U visa client waiting for the certification (waitingCertification) has paid the
   // initial payment; the monthly plan only starts once billing records the certification.
   if (status === "closed" || !start || cap <= 0 || isWaitingCertification(c)) return { months: [], balance: status === "closed" ? 0 : Math.max(0, cap - paidTotal), paidTotal, prepaid: 0 };
@@ -106,7 +111,9 @@ export function planLedger(c, asOf = new Date(), cutoff = asOf) {
   const cursor = new Date(start.getFullYear(), start.getMonth(), 15);
   for (let guard = 0; cursor <= stop && total < cap - 0.005 && guard < 400; guard++) {
     if (!skip.has(ymOf(cursor))) {
-      const amount = Math.min(amountFor(c, schedule, cursor), cap - total);
+      let amount = Math.min(amountFor(c, schedule, cursor), cap - total);
+      // What would be left for a month of its own is under $1: it goes on this one.
+      if (cap - total - amount < 1) amount = cap - total;
       months.push({ ym: ymOf(cursor), due: new Date(cursor), amount, paid: 0 });
       total += amount;
     }
@@ -226,13 +233,17 @@ export function allocationForMonth(client, ym, asOf = new Date()) {
   const [y, mo] = ym.split("-").map(Number);
   const monthEnd = new Date(y, mo, 0, 23, 59, 59);
   const through = monthEnd > asOf ? monthEnd : asOf;
+  // "Was current" is decided with payments up to the month's end (now, for the month in
+  // progress), as monthDueCollected / Due vs collected do: a client who owed October at the
+  // end of November and caught up in December was not current going into November.
+  const currentCutoff = monthEnd < asOf ? monthEnd : asOf;
   for (const v of planViews(client)) {
     const months = planLedger(v, through, asOf).months;
     const i = months.findIndex((x) => x.ym === ym);
     const m = months[i];
     // Up to date going into the month (every earlier installment paid): the clients the
     // collection rate and "Past due this month" count.
-    if (m) m.wasCurrent = months.slice(0, i).every((x) => x.paid >= x.amount - 0.005);
+    if (m) m.wasCurrent = planLedger(v, monthEnd, currentCutoff).months.filter((x) => x.ym < ym).every((x) => x.paid >= x.amount - 0.005);
     if (m) out.push({
       wasCurrent: m.wasCurrent, plan: v.planCount > 1 ? `Plan ${v.planIndex + 1}${v.planInvoiceNumber ? ` (inv ${v.planInvoiceNumber})` : ""}` : null, due: m.amount, paid: m.paid, pieces: m.pieces || [] });
   }
@@ -378,7 +389,6 @@ export function planProjection(client, asOf = new Date()) {
   const out = { endYm: null, monthsLeft: 0, future: {}, scheduledLeft: 0 };
   const status = String(client.status || "active").toLowerCase();
   if (status === "closed" || status === "paused") return out;
-  const cur = ymOf(asOf);
   const far = new Date(asOf.getFullYear() + 30, 0, 1);
   for (const v of planViews(client)) {
     const { months } = planLedger(v, far, asOf);
@@ -386,7 +396,8 @@ export function planProjection(client, asOf = new Date()) {
     const last = months[months.length - 1].ym;
     if (!out.endYm || last > out.endYm) out.endYm = last;
     for (const m of months) {
-      if (m.ym <= cur) continue;
+      // Future until its due date (the 15th): before the 15th this month's is still to come.
+      if (m.due <= asOf) continue;
       const left = Math.max(0, m.amount - m.paid);
       if (left > 0.005) out.future[m.ym] = (out.future[m.ym] || 0) + left;
     }

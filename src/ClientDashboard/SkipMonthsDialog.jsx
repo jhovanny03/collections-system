@@ -10,9 +10,12 @@ import {
 } from "@mui/material";
 import db from "../firebase";
 import { getActor } from "../auth/actor";
+import { parseDate, todayYMD } from "../utils/dates";
 import { SKIP_REASONS, skipCalendar, skipSummary, skipChange, monthsBetween } from "../billing/skips";
 
 const money = (n) => `$${(Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+// A stored timestamp as the local calendar day (slice(0, 10) would give the UTC day).
+const localDay = (v) => { const d = parseDate(v); return d ? todayYMD(d) : ""; };
 const monthName = (ym, style = "short") => {
   const [y, m] = ym.split("-").map(Number);
   return new Date(y, m - 1, 1).toLocaleString("en-US", style === "long" ? { month: "long", year: "numeric" } : { month: "short" });
@@ -41,7 +44,10 @@ function Change({ label, before, after, good }) {
 }
 
 export default function SkipMonthsDialog({ open, onClose, client, onSaved }) {
-  const current = useMemo(() => [...new Set((client?.skipMonths || client?.skippedMonths || []).map(String))].sort(), [client]);
+  // Keyed by the saved months themselves: every client snapshot (hourly sync, a teammate's
+  // note) is a new object, and must not reset what is being typed here.
+  const currentKey = [...new Set((client?.skipMonths || client?.skippedMonths || []).map(String))].sort().join(",");
+  const current = useMemo(() => (currentKey ? currentKey.split(",") : []), [currentKey]);
   const [selected, setSelected] = useState(() => new Set(current));
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
@@ -49,11 +55,12 @@ export default function SkipMonthsDialog({ open, onClose, client, onSaved }) {
   const [to, setTo] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const now = useMemo(() => new Date(), []);
+  const [now, setNow] = useState(() => new Date());
 
-  // Reset to what is saved each time the box opens.
+  // Reset to what is saved each time the box opens (or when the saved months change), and
+  // take "now" then, so a tab left open past midnight does not use yesterday's date.
   React.useEffect(() => {
-    if (open) { setSelected(new Set(current)); setReason(""); setNote(""); setFrom(""); setTo(""); setError(""); }
+    if (open) { setNow(new Date()); setSelected(new Set(current)); setReason(""); setNote(""); setFrom(""); setTo(""); setError(""); }
   }, [open, current]);
 
   const skips = useMemo(() => [...selected].sort(), [selected]);
@@ -160,7 +167,7 @@ export default function SkipMonthsDialog({ open, onClose, client, onSaved }) {
                     const isRemoved = removed.includes(m.ym);
                     const n = notes[m.ym];
                     const tip = m.status === "skipped"
-                      ? (n ? `Skipped · ${n.reason}${n.note ? ` — ${n.note}` : ""} · ${n.by}, ${String(n.at || "").slice(0, 10)}` : isNew ? "Will be skipped" : "Skipped")
+                      ? (n ? `Skipped · ${n.reason}${n.note ? ` — ${n.note}` : ""} · ${n.by}, ${localDay(n.at)}` : isNew ? "Will be skipped" : "Skipped")
                       : m.status === "none" ? "No installment (after the plan ends)"
                       : `${s.label}: ${money(m.paid)} of ${money(m.amount)}${isRemoved ? " · will be un-skipped" : ""}`;
                     return (
@@ -222,7 +229,7 @@ export default function SkipMonthsDialog({ open, onClose, client, onSaved }) {
             <Typography variant="subtitle2" sx={{ mb: 0.5 }}>History</Typography>
             {[...client.skipHistory].reverse().slice(0, 10).map((h, i) => (
               <Typography key={i} variant="body2" color="text.secondary">
-                {String(h.at || "").slice(0, 10)} · {h.by} {h.action === "skip" ? "skipped" : "un-skipped"} {(h.months || []).map((m) => monthName(m, "long")).join(", ")}
+                {localDay(h.at)} · {h.by} {h.action === "skip" ? "skipped" : "un-skipped"} {(h.months || []).map((m) => monthName(m, "long")).join(", ")}
                 {h.reason ? ` · ${h.reason}` : ""}{h.note ? ` — ${h.note}` : ""}
               </Typography>
             ))}

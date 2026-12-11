@@ -9,6 +9,7 @@ import { useClients } from "../data/ClientsProvider";
 import { catchUpForMonth } from "../billing/ledger";
 import { clientName, monthLabel, money, ymOf, usePortfolio } from "../billing/portfolio";
 import { StatCard, Section, Tiles, Empty } from "../ui/kit";
+import { csvCell } from "../utils/csv";
 
 const VIEWS = [
   { key: "all", label: "All" },
@@ -18,8 +19,7 @@ const VIEWS = [
 const shortDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
 function downloadCsv(name, header, rows) {
-  const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const csv = [header.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
+  const csv = [header.map(csvCell).join(","), ...rows.map((r) => r.map(csvCell).join(","))].join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;

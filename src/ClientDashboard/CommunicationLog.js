@@ -31,7 +31,7 @@ function sourceOf(log) {
   return { label: "Note", color: "default" };
 }
 
-export default function CommunicationLog({ client, setClient }) {
+export default function CommunicationLog({ client }) {
   const { isEditorOrHigher } = useAuth();
   const [text, setText] = useState("");
   const [isPromise, setIsPromise] = useState(false);
@@ -66,13 +66,13 @@ export default function CommunicationLog({ client, setClient }) {
     try {
       if (isPromise) {
         // Records the promise (with who and when) and adds it to the history.
-        const { updatedPromise, newLog } = await savePaymentPromise(client.id, promiseDate, promiseAmount, text.trim());
-        setClient((p) => ({ ...p, paymentPromise: updatedPromise, communicationLogs: [...(p.communicationLogs || []), newLog] }));
+        // The client document is live (onSnapshot in ClientDashboard): the promise and the
+        // note arrive from the listener, so nothing is appended here (it showed twice).
+        await savePaymentPromise(client.id, promiseDate, promiseAmount, text.trim());
       } else {
         const who = getActor();
         const newLog = { message: text.trim(), timestamp: new Date().toISOString(), user: who.name, userEmail: who.email, source: "manual" };
         await updateDoc(doc(db, "clients", client.id), { communicationLogs: arrayUnion(newLog) });
-        setClient((p) => ({ ...p, communicationLogs: [...(p.communicationLogs || []), newLog] }));
       }
       setText("");
       setIsPromise(false);

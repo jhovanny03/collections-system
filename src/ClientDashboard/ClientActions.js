@@ -1,6 +1,6 @@
 // src/ClientDashboard/ClientActions.js: Pause / Skip months / Close (skips: SkipMonthsDialog.jsx)
 import React, { useState } from "react";
-import { doc, updateDoc, serverTimestamp } from "firebase/firestore";
+import { doc, updateDoc, arrayUnion, serverTimestamp } from "firebase/firestore";
 import db from "../firebase";
 import { getActor } from "../auth/actor";
 import {
@@ -15,13 +15,19 @@ import CloseIcon from "@mui/icons-material/HighlightOff";
 import RestartAltIcon from "@mui/icons-material/RestartAlt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import SkipMonthsDialog from "./SkipMonthsDialog";
+import { resumeChange } from "../billing/skips";
 
 // ---------- Main Actions ----------
-/** Pause / Skip / Close. `compact` renders small buttons for the profile header. */
-export default function ClientActions({ client, setClient, compact = false }) {
+/**
+ * Pause / Skip / Close. `compact` renders small buttons for the profile header.
+ * `billing`: the same client with MyCase payments overlaid (src/billing/mycaseOverlay.js),
+ * for the skip dialog's preview; every write is computed from the raw `client` doc.
+ */
+export default function ClientActions({ client, billing, setClient, compact = false }) {
   const [skipOpen, setSkipOpen] = useState(false);
 
-  // Pause: freeze projection, don’t modify history
+  // Pause: freeze projection, don’t modify history. Always records when the pause started
+  // (the ledger stops adding months from then; resume skips the months in between).
   const pause = async () => {
     if (!client?.id) return;
     const ref = doc(db, "clients", client.id);
@@ -36,18 +42,28 @@ export default function ClientActions({ client, setClient, compact = false }) {
     }));
   };
 
-  // Resume: only unpause
+  // Resume: the months that fell due while paused become skipped months (reason "Paused"),
+  // moved to the end of the plan like any skip, so resuming adds no past-due months.
   const resume = async () => {
     if (!client?.id) return;
     const ref = doc(db, "clients", client.id);
+    const actor = getActor();
+    const change = resumeChange(client, new Date(), { name: actor.name, uid: actor.uid }, new Date().toISOString());
+    const skips = change.added.length
+      ? { skipMonths: change.skipMonths, skipNotes: change.skipNotes }
+      : {};
     await updateDoc(ref, {
       status: "active",
       pauseStartedAt: null,
+      ...skips,
+      ...(change.added.length ? { skipUpdatedAt: serverTimestamp(), skipHistory: arrayUnion(...change.history) } : {}),
     });
     setClient((c) => ({
       ...c,
       status: "active",
       pauseStartedAt: null,
+      ...skips,
+      ...(change.added.length ? { skipHistory: [...(c.skipHistory || []), ...change.history] } : {}),
     }));
   };
 
@@ -96,7 +112,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
     <SkipMonthsDialog
       open={skipOpen}
       onClose={() => setSkipOpen(false)}
-      client={client}
+      client={billing || client}
       onSaved={(saved) => setClient((c) => ({ ...c, ...saved }))}
     />
   );
@@ -108,7 +124,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
           {isClosed ? (
             <Button size="small" variant="contained" color="success" startIcon={<RestartAltIcon />} onClick={reopenCase}>Reopen</Button>
           ) : isPaused ? (
-            <Tooltip title="Resume expected payments (past-due months stay the same)">
+            <Tooltip title="Resume expected payments (months that fell while paused move to the end of the plan; earlier past-due months stay the same)">
               <Button size="small" variant="contained" color="success" startIcon={<PlayArrowIcon />} onClick={resume}>Resume</Button>
             </Tooltip>
           ) : (
@@ -158,7 +174,7 @@ export default function ClientActions({ client, setClient, compact = false }) {
             </Button>
           </Tooltip>
         ) : isPaused ? (
-          <Tooltip title="Resume expected payments (past-due months stay the same)">
+          <Tooltip title="Resume expected payments (months that fell while paused move to the end of the plan; earlier past-due months stay the same)">
             <Button
               variant="contained"
               color="success"

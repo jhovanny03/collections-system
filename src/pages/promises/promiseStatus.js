@@ -13,7 +13,10 @@ export function promiseStatus(promise, payments, today) {
   const due = parseDate(promise.date);
   if (!due) return { key: "upcoming", paid: 0 };
   const made = parseDate(promise.createdAt) || new Date(due.getTime() - 30 * DAY);
-  const graceEnd = new Date(startOfDay(due).getTime() + (GRACE_DAYS + 1) * DAY - 1);
+  // Calendar days, not 24-hour blocks: a DST change would move the end by an hour.
+  const graceEndDay = startOfDay(due);
+  graceEndDay.setDate(graceEndDay.getDate() + GRACE_DAYS + 1);
+  const graceEnd = new Date(graceEndDay.getTime() - 1);
   const paid = (payments || []).reduce((s, p) => {
     const d = parseDate(p.date);
     return d && Number(p.amount) > 0 && d >= startOfDay(made) && d <= graceEnd ? s + Number(p.amount) : s;
